@@ -71,8 +71,9 @@ optional-dependencies.comparelam = [
 ]
 optional-dependencies.create = [
   "cachetools",
-  "earthkit-data[mars]>=1,<2",
-  "earthkit-geo>=1,<2",
+  "earthkit-data[mars]>=1",
+  "earthkit-geo>=1",
+  "earthkit-meteo>=1",
   "eccodes>=2.39.1",
   "entrypoints",
   "fasteners",
