@@ -84,8 +84,6 @@ class Context(ABC):
 
         from functools import reduce
 
-        from anemoi.transform import FieldList
-
         results = list(results)  # In case it's a generator
         assert results, "join: No results to join"
 
