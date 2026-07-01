@@ -8,6 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 import numpy as np
+from anemoi.transform import FieldList
 
 from . import source_registry
 from .legacy import LegacySource
@@ -63,4 +64,10 @@ class AnemoiDatasetSource(LegacySource):
                         field["ensemble"] = {"member": k + 1}
                     results.append(field)
 
-        return ekd.from_source("list-of-dicts", results).to_fieldlist()
+                    metadata["values"] = e
+
+                    results.append(metadata.copy())
+
+        print(results[0].keys())
+
+        return FieldList.from_dicts(results)

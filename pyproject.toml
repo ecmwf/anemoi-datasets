@@ -99,8 +99,8 @@ optional-dependencies.tests = [
   "pytest-xdist>=3.7",
 ]
 optional-dependencies.xarray = [
-  "adlfs",
-  "gcsfs",
+  # "adlfs",
+  # "gcsfs",
   "h5netcdf>=1.8.1",
   "h5py>=3.16",
   "kerchunk",
@@ -158,11 +158,4 @@ ini_options.addopts = [
 write = true
 exclude = "docs/**"
 style = "numpydoc"
-
-[tool.docsig]
-check-class = true
-check-dunders = true
-check-overridden = true
-check-protected = true
-ignore-no-params = true
-disable = [ "SIG101", "SIG102", "SIG305", "SIG306", "SIG502", "SIG505" ]
+ini_options.pythonpath = [ "tests" ]
