@@ -14,11 +14,10 @@ import logging
 import warnings
 from typing import Any
 
-import earthkit.data
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform import fields as ekd
+from anemoi.transform.fields import new_grib_output
+from anemoi.transform.fields import temp_file
 from anemoi.utils.dates import frequency_to_timedelta
-from earthkit.data.core.temporary import temp_file
-from earthkit.data.encoders.grib import GribEncoder as _GribEncoder
 
 from anemoi.datasets.create.arguments import ForecastDates
 from anemoi.datasets.create.arguments import ForecastIntervals
@@ -198,9 +197,7 @@ class AccumulateSource(Source):
             raise ValueError("No accumulators were created, cannot produce accumulated datasource")
 
         output.close()
-        ds = earthkit.data.from_source("file", tmp.path).to_fieldlist()
-        if any(_was_set(t) for t in output.templates):
-            ds = new_fieldlist_from_list([_restore_components(f, t) for f, t in zip(ds, output.templates)])
+        ds = ekd.from_source("file", tmp.path).to_fieldlist()
         ds._keep_file = tmp  # prevent deletion of temp file until ds is deleted
 
         LOG.debug(f"Created {len(ds)} accumulated fields:")
@@ -231,7 +228,7 @@ class AccumulateSource(Source):
         # need a temporary file to store the accumulated fields for now, because earthkit-data
         # does not completely support in-memory fieldlists yet (metadata consistency is not fully ensured)
         tmp = temp_file()
-        output = _new_grib_output(tmp.path)
+        output = new_grib_output(tmp.path)
 
         accumulators = {}
         logs = Logs(

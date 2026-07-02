@@ -12,7 +12,8 @@ from datetime import timedelta
 from typing import Any
 
 from anemoi.transform import FieldList
-from anemoi.transform.fields import new_field_from_grid
+from anemoi.transform import fields as ekd
+from anemoi.transform.fields import new_field_from_latitudes_longitudes
 from anemoi.transform.fields import new_fieldlist_from_list
 from anemoi.transform.grids import grid_registry
 

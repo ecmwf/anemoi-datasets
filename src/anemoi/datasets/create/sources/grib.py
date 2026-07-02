@@ -12,12 +12,12 @@ import glob
 import logging
 from typing import Any
 
-from anemoi.transform import FieldList
-from anemoi.transform.fields import new_field_from_grid
+from anemoi.transform import fields as ekd
+from anemoi.transform.fields import Pattern
+from anemoi.transform.fields import from_source
+from anemoi.transform.fields import new_field_from_latitudes_longitudes
 from anemoi.transform.fields import new_fieldlist_from_list
 from anemoi.transform.grids import grid_registry
-from earthkit.data import from_source
-from earthkit.data.utils.patterns import Pattern
 
 from anemoi.datasets.create.arguments import ValidDates
 from anemoi.datasets.create.flavour import RuleBasedFlavour
@@ -119,7 +119,17 @@ class GribSource(Source):
         self.args = args
         self.kwargs = kwargs
 
-    def execute_valid_dates(self, dates: ValidDates) -> FieldList:
+    # Mapping from legacy earthkit 0.x sel keys to earthkit 1.0 component paths.
+    _SEL_REMAPPING = {
+        "valid_datetime": "{time.valid_datetime}",
+        "param": "{parameter.variable}",
+        "shortName": "{parameter.variable}",
+        "level": "{vertical.level}",
+        "levelist": "{vertical.level}",
+        "levtype": "{metadata.levtype}",
+    }
+
+    def execute_valid_dates(self, dates: ValidDates) -> ekd.EarthkitFieldList:
         """Load data from the GRIB files for the given dates.
 
         Parameters
@@ -171,7 +181,7 @@ class GribSource(Source):
                 s = s.sel(**sel_kwargs, remapping=self._SEL_REMAPPING)
                 all_fields.extend(list(s))
 
-        ds = ekd.FieldList.from_fields(all_fields)
+        ds = ekd.EarthkitFieldList.from_fields(all_fields)
 
         # if kwargs and not context.partial_ok:
         # BACK    check(ds, given_paths, valid_datetime=dates, **kwargs)
