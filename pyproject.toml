@@ -41,9 +41,8 @@ dynamic = [
   "version",
 ]
 dependencies = [
-  # TODO: pin anemoi-transform prior to releasing the first version with earthkit 1.0 support
   "anemoi-transform",
-  "anemoi-utils[s3]>=0.5.12",
+  "anemoi-utils[s3]>=0.5",
   "cfunits",
   "glom",
   "jsonschema",
