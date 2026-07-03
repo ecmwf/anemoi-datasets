@@ -12,7 +12,8 @@ from datetime import timedelta
 from typing import Any
 
 from anemoi.transform import FieldList
-from anemoi.transform import fields as ekd
+from anemoi.transform.fields import concat
+from anemoi.transform.fields import from_source
 from anemoi.transform.fields import new_field_from_latitudes_longitudes
 from anemoi.transform.fields import new_fieldlist_from_list
 from anemoi.transform.grids import grid_registry
@@ -123,9 +124,12 @@ class FdbSource(Source):
         requests = requests or [self.request]
         requests = compress_prebuilt_requests(requests)
 
-        fl = ekd.concat(
-            *[ekd.from_source("fdb", request, **self.configs).to_fieldlist(read_all=True) for request in requests]
-        )
+        fl = from_source("empty")
+        for request in requests:
+            fl = concat(fl, from_source("fdb", request, **self.configs, read_all=True))
+
+        if self.grid is not None:
+            fl = new_fieldlist_from_list([new_field_from_latitudes_longitudes(f, *self.grid.latlon()) for f in fl])
 
         if self.flavour:
             fl = self.flavour.map(fl)
