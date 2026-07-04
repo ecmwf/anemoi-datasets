@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import tqdm
+from anemoi.transform import Field
 from anemoi.transform.variables import Variable
 from anemoi.utils.dates import frequency_to_string
 from anemoi.utils.dates import frequency_to_timedelta
@@ -26,7 +27,6 @@ from anemoi.datasets.dates.groups import TrajectoryGroups
 
 from ..dataset import Dataset
 from ..gridded.creator import GriddedCreator
-from ..gridded.result import _ensemble_member
 from ..statistics import TrajectoryStatisticsCollector
 from .context import TrajectoryGriddedContext
 
@@ -85,7 +85,15 @@ class TrajectoryGriddedCreator(GriddedCreator):
         return base_dates[0] + step_start, base_dates[-1] + step_end
 
     def collect_metadata(self, metadata: dict):
-        """Collect metadata for the trajectories dataset."""
+        """Collect metadata for the trajectories dataset.
+
+        ``super().collect_metadata`` (the gridded creator) writes
+        ``metadata["origins"]`` from ``self.minimal_input`` — a one-date
+        selection of the input. For trajectories that selection is one
+        ``(basetime, step)`` group, which retrieves every variable through
+        the same sources and filters as the full dataset, so the collected
+        per-variable origins are representative of all trajectory points.
+        """
         super().collect_metadata(metadata)
         metadata["layout"] = "trajectories"
         metadata["steps"] = self.recipe.steps.model_dump(mode="json")
@@ -250,12 +258,6 @@ class TrajectoryGriddedCreator(GriddedCreator):
         variables = list(dataset.get_metadata("variables"))
         var_to_idx = {v: i for i, v in enumerate(variables)}
 
-        # Use the same remapping (``build.variable_naming``) that named the
-        # variables at init time, so e.g. wave spectra are recovered as
-        # ``{param}_{directionNumber}_{frequencyNumber}`` rather than bare
-        # ``param``/``param_levelist``.
-        remapping = result.context.remapping
-
         # Map GRIB member numbers to positions on the ensemble axis.  Member
         # numbering schemes vary (0-based with control, 1-based perturbed
         # members, ...), so the number cannot be used as an index directly.
@@ -282,17 +284,11 @@ class TrajectoryGriddedCreator(GriddedCreator):
                 raise ValueError(f"Trajectories: step {step_td} not in dataset.steps")
             return int(indices[0])
 
-        # Stream the write one region at a time.  Only one ``(base_date, step)``
-        # step_block is resident at a time; ``traj_point`` being the outermost
-        # cube axis guarantees each region is visited exactly once and
-        # contiguously.
-        data_array = dataset.data
-        assert data_array.chunks[0] == 1 and data_array.chunks[3] == 1, (
-            f"Trajectory streaming write requires base_dates/steps chunks == 1, got {data_array.chunks}"
-        )
-        n_variables = len(variables)
-        n_ensembles = data_array.shape[2]
-        n_cells = data_array.shape[4]
+        with WriteBehindBuffer(dataset.data) as array:
+            for cubelet in cube.iterate_cubelets():
+                data = cubelet.to_numpy()
+                # The cube yields raw earthkit fields; wrap for the Field properties.
+                field = Field(cube[cubelet.coords])
 
         current_key: tuple[int, int] | None = None
         step_block: Any = None
@@ -356,10 +352,29 @@ class TrajectoryGriddedCreator(GriddedCreator):
                 current_key = key
                 step_block = np.full((n_variables, n_ensembles, n_cells), np.nan, dtype=data_array.dtype)
 
-            step_block[var_idx, ens_idx, :] = data
+                # The naming scheme (``build.variable_naming``) attached the
+                # variable name to the field when the input was built.
+                var_name = field.name
 
-        # Flush the final region.
-        flush(current_key, step_block)
+                number = field.number
+                if number_to_index is None:
+                    ens_idx = 0
+                else:
+                    ens_idx = number_to_index.get(int(number))
+                    if ens_idx is None:
+                        raise ValueError(
+                            f"Trajectories: member number {number} not in the cube's "
+                            f"'number' coordinate {list(numbers)}"
+                        )
+
+                date_idx = basetime_index_of(basetime)
+                step_idx = step_index_of(step_td)
+
+                var_idx = var_to_idx.get(var_name)
+                if var_idx is None:
+                    raise ValueError(f"Trajectories: field variable {var_name!r} not in dataset variables")
+
+                array[(date_idx, var_idx, ens_idx, step_idx)] = data
 
         # Detect silently-missing data. A source that returns no fields for this
         # group (e.g. a corrupt earthkit cache, a MARS gap, or an over-narrow
