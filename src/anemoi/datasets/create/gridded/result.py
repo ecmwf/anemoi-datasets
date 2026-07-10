@@ -251,12 +251,19 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
             other[current_variable]["process"] = process
             other[current_variable]["period"] = (startStep, endStep)
 
-        # The units as the source wrote them (the GRIB key, or the label the xarray source sets), unless missing
-        # or stale (e.g. computed forcings, or a filter that changed the units)
-        units = f.get("labels.units", default=None) or _raw_key(f, "units", "parameter")
-        pu = f.get("parameter.units", default=None)
-        if pu is not None and (units is None or pu != units):
-            units = str(pu)
+        units = f.get("metadata.units", default=None)
+        if units is None:
+            # earthkit 1.0: wrapped fields (new_field_with_valid_datetime /
+            # new_field_with_metadata) mask metadata.units; fall back to the
+            # richer parameter.units component (a PintUnits object).
+            pu = f.get("parameter.units", default=None)
+            if pu is not None:
+                units = str(pu)
+        # Normalise the WMO fraction/percent spellings (native fields carry the
+        # raw GRIB string here); other GRIB unit spellings are left untouched.
+        from anemoi.transform.units import BUILD_UNIT_ALIASES
+
+        units = BUILD_UNIT_ALIASES.get(units, units)
         if current_variable in units_seen:
             if units_seen[current_variable] != units:
                 raise ValueError(
