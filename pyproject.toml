@@ -41,9 +41,7 @@ dynamic = [
   "version",
 ]
 dependencies = [
-  # TODO: require the first anemoi-transform release with earthkit 1.0 support. Until then,
-  # the sync/earthkit-1.0 CI installs the matching anemoi-transform branch.
-  "anemoi-transform",
+  "anemoi-transform>=0.6",  # minimum earthkit 1.0 support
   "anemoi-utils[s3]>=0.5.12",
   "cfunits",
   "glom",
