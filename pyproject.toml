@@ -41,13 +41,13 @@ dynamic = [
   "version",
 ]
 dependencies = [
+  # TODO: pin anemoi-transform prior to releasing the first version with earthkit 1.0 support
   "anemoi-transform",
-  "anemoi-utils[s3]>=0.5",
+  "anemoi-utils[s3]>=0.5.12",
   "cfunits",
   "glom",
   "jsonschema",
   "lru-dict",
-  "numcodecs<0.16",        # Until we move to zarr3
   "numpy",
   "pint",
   "psutil",
@@ -71,9 +71,8 @@ optional-dependencies.comparelam = [
 ]
 optional-dependencies.create = [
   "cachetools",
-  "earthkit-data[mars]>=1",
-  "earthkit-geo>=1",
-  "earthkit-meteo>=1",
+  "earthkit-data[mars]>=1,<2",
+  "earthkit-geo>=1,<2",
   "eccodes>=2.39.1",
   "entrypoints",
   "fasteners",
@@ -99,8 +98,8 @@ optional-dependencies.tests = [
   "pytest-xdist>=3.7",
 ]
 optional-dependencies.xarray = [
-  # "adlfs",
-  # "gcsfs",
+  "adlfs",
+  "gcsfs",
   "h5netcdf>=1.8.1",
   "h5py>=3.16",
   "kerchunk",
@@ -153,9 +152,17 @@ ini_options.addopts = [
   "--maxprocesses=16",
   "--strict-config",
 ]
+ini_options.pythonpath = [ "tests" ]
 
 [tool.pydocstringformatter]
 write = true
 exclude = "docs/**"
 style = "numpydoc"
-ini_options.pythonpath = [ "tests" ]
+
+[tool.docsig]
+check-class = true
+check-dunders = true
+check-overridden = true
+check-protected = true
+ignore-no-params = true
+disable = [ "SIG101", "SIG102", "SIG305", "SIG306", "SIG502", "SIG505" ]

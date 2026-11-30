@@ -7,7 +7,6 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-import datetime
 import itertools
 import logging
 import math
@@ -18,7 +17,9 @@ from typing import Any
 from typing import DefaultDict
 
 import numpy as np
+from anemoi.transform.metadata import RENAMED_PARAM_LABEL
 from anemoi.transform.variables import Variable
+from anemoi.transform.variables.retrieval import retrieval_system
 from anemoi.utils.humanize import seconds_to_human
 from anemoi.utils.humanize import shorten_list
 
@@ -27,7 +28,6 @@ from anemoi.utils.humanize import shorten_list
 from earthkit.data.core.order import build_remapping
 
 from anemoi.datasets.create.input.result import Result
-from anemoi.datasets.create.recipe.build import NAME_LEVEL_LABEL
 
 LOG = logging.getLogger(__name__)
 QUIET = set()
@@ -64,6 +64,69 @@ _KNOWN_VARIABLES: dict[str, dict[str, bool]] = {
     "sin_local_time": dict(computed_forcing=True, constant_in_time=False),
     "sin_longitude": dict(computed_forcing=True, constant_in_time=True),
 }
+
+
+def _ensemble_member(member: Any) -> int:
+    """Return ``ensemble.member`` (a string in earthkit 1.x) as an int, with 0 for deterministic fields."""
+    return 0 if member is None else int(member)
+
+
+def _resolution(field: Any) -> Any:
+    """Return the grid resolution as earthkit-data 0.x ``field.resolution`` did.
+
+    The GRIB handle behind ``field.geography`` is read because filters mask the single GRIB keys.
+    """
+    if field.geography.grid_type() == "_unstructured":
+        # Grids given as latitude/longitude arrays, as anemoi-transform 0.x reported them, unless
+        # the source labels the field with its resolution (e.g. the anemoi_dataset source)
+        return field.get("labels.resolution", default=None) or "unknown"
+
+    handle = getattr(field.geography, "handle", None)
+    if handle is None:
+        return None
+
+    grid_type = handle.get("gridType", default=None)
+
+    if grid_type in ("reduced_gg", "reduced_rotated_gg"):
+        return handle.get("gridName", default=None)
+
+    if grid_type in ("regular_ll", "rotated_ll"):
+        x = round(handle.get("DxInDegrees") * 1_000_000) / 1_000_000
+        y = round(handle.get("DyInDegrees") * 1_000_000) / 1_000_000
+        return x if x == y else None
+
+    if grid_type in ("lambert", "lambert_azimuthal_equal_area"):
+        x = handle.get("DxInMetres")
+        y = handle.get("DyInMetres")
+        return str(x / 1000).replace(".", "p") + "km" if x == y else None
+
+    return None
+
+
+def _mars_area_and_grid(field: Any) -> tuple[Any, Any]:
+    """Return the MARS ``area`` and ``grid`` of a field, as earthkit-data 0.x ``mars_area`` and ``mars_grid`` did."""
+    handle = getattr(field.geography, "handle", None)
+    if handle is None:
+        area = field.geography.area()
+        return (None if area is None else list(area)), None
+
+    area = [
+        handle.get(key, default=None)
+        for key in (
+            "latitudeOfFirstGridPointInDegrees",
+            "longitudeOfFirstGridPointInDegrees",
+            "latitudeOfLastGridPointInDegrees",
+            "longitudeOfLastGridPointInDegrees",
+        )
+    ]
+    if len(field.shape) == 2:
+        grid = [
+            handle.get("iDirectionIncrementInDegrees", default=None),
+            handle.get("jDirectionIncrementInDegrees", default=None),
+        ]
+    else:
+        grid = handle.get("gridName", default=None)
+    return area, grid
 
 
 def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) -> dict[str, Any]:
@@ -220,11 +283,12 @@ def _data_request(data: Any) -> dict[str, Any]:
             if not field.get(collections="metadata.mars"):
                 continue
 
-            as_mars = _mars_request(field)
+            as_mars = retrieval_system("mars").collect(field)
             if not as_mars:
                 continue
 
-            param = as_mars["param"]
+            # A rename of ``param`` keeps the MARS param; the data request records the renamed one
+            param = field.get(RENAMED_PARAM_LABEL, default=None) or as_mars["param"]
             step = as_mars.get("step")
             levtype = as_mars.get("levtype", "sfc")
             levelist = as_mars.get("levelist", None)
@@ -359,17 +423,16 @@ class GriddedResult(Result):
         # Composite synthetic keys (e.g. the trajectories layout's
         # ``traj_point``) still need an earthkit remapping; field naming
         # itself is carried by the ``labels.name`` label.
-        self.remapping: Any = getattr(self.context, "remapping", None)
+        # earthkit-data only applies ``patch`` (e.g. ensemble members as ints, so that member 10
+        # sorts after 2) alongside a non-empty remapping: use an identity one when none is configured.
+        self.remapping: Any = getattr(self.context, "remapping", None) or {"labels.name": "{labels.name}"}
         self.start: float = time.time()
         LOG.info("Sorting dataset %s", self.order_by)
         assert self.order_by, self.order_by
 
-        self.patches: dict[str, Any] = {
-            "metadata.number": {None: 0},
-        }
+        self.patches: dict[str, Any] = {"ensemble.member": _ensemble_member}
 
         try:
-            ds = _with_name_levels(ds)
             cube: Any = ds.to_cube(
                 self.order_by,
                 remapping=self.remapping,

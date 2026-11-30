@@ -30,6 +30,36 @@ __all__ = ["load_many", "load_one", "XArrayFieldList", "XarrayFieldList"]
 
 LOG = logging.getLogger(__name__)
 
+
+# Legacy recipe keys that are field keys (translated by ``metadata_key``), as
+# opposed to other xarray dimensions (e.g. ``number``) that are not exposed as
+# field keys and must be selected on the xarray dataset itself.
+_LEGACY_SEL_KEYS = frozenset({"valid_datetime", "param", "shortName", "level", "levelist", "levtype"})
+
+
+def _patch_height_level_coordinate() -> None:
+    # earthkit-data's DefaultCoordinateGuesser only recognises height vertical
+    # coordinates by ``long_name``; anemoi-datasets' own (now removed) guesser
+    # also matched ``standard_name: height`` (#707).  Insert that rule here so
+    # the migration to earthkit.data.readers.xarray does not regress #706.
+    # Idempotent; remove once earthkit-data handles it upstream.
+    from earthkit.data.readers.xarray import flavour
+
+    guesser = flavour.DefaultCoordinateGuesser
+    if getattr(guesser, "_height_standard_name_patched", False):
+        return
+
+    original_is_level = guesser._is_level
+
+    def _is_level(self, c, attributes):  # noqa: ANN001, ANN202
+        if attributes.standard_name == "height" and attributes.units == "m":
+            return flavour.LevelCoordinate(c, "height")
+        return original_is_level(self, c, attributes)
+
+    guesser._is_level = _is_level
+    guesser._height_standard_name_patched = True
+
+
 if TYPE_CHECKING:
     pass
 
@@ -122,7 +152,7 @@ def load_one(
             except (KeyError, ValueError):
                 # Coordinate not in dataset — defer to FieldList sel
                 remaining_kwargs[k] = v
-        elif k not in _SEL_KEY_MAP and k in data.indexes:
+        elif k not in _LEGACY_SEL_KEYS and k in data.indexes:
             # Other dimensions (e.g. number) are not exposed as field keys, so select them here
             try:
                 data = data.sel({k: v if isinstance(v, (list, tuple)) else [v]})
@@ -159,7 +189,8 @@ def load_one(
         elif k == "levtype":
             sel_kwargs["metadata.levtype"] = v
         else:
-            sel_kwargs[metadata_key(k, default=k)] = v
+            # keys outside the legacy names are read from the metadata namespace
+            sel_kwargs[metadata_key(k, default=f"metadata.{k}")] = v
 
     if len(dates) == 0:
         if sel_kwargs:
@@ -176,7 +207,7 @@ def load_one(
     # source's own spelling on the fields as a label; the dataset metadata records units as the source wrote them
     units = {name: var.attrs["units"] for name, var in data.data_vars.items() if "units" in var.attrs}
     if units:
-        result = ekd.create_fieldlist(
+        result = FieldList.from_fields(
             [
                 (
                     f.set(**{"labels.units": units[name]})

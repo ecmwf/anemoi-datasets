@@ -36,7 +36,7 @@ class SimpleGriddedContext(Context):
     # path survives field.set() wrapping (e.g. new_field_with_metadata) whereas
     # the raw-metadata path does not. ``labels.name`` is the field name
     # attached by the naming scheme (see ``anemoi.transform.naming``).
-    order_by: list[str] = ["time.valid_datetime", "labels.name", "metadata.number"]
+    order_by: list[str] = ["time.valid_datetime", "labels.name", "ensemble.member"]
 
     def __init__(self, recipe: Any) -> None:
         """Initialise a SimpleGriddedContext instance.
@@ -64,7 +64,13 @@ class SimpleGriddedContext(Context):
         SimpleGriddedResult
             The created SimpleGriddedResult instance.
         """
-        return SimpleGriddedResult(self, argument, self.naming(data))
+        import pandas as pd
+
+        # A tabular source (DataFrame) cannot be named: SimpleGriddedResult reports it
+        # with a hint to use the tabular layout.
+        if not isinstance(data, pd.DataFrame):
+            data = self.naming(data)
+        return SimpleGriddedResult(self, argument, data)
 
     def matching_dates(self, filters: dict, group_of_dates: Any) -> GroupOfDates:
         """Find dates that match between filters and group_of_dates.

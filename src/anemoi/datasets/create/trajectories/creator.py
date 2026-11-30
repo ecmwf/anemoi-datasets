@@ -284,11 +284,17 @@ class TrajectoryGriddedCreator(GriddedCreator):
                 raise ValueError(f"Trajectories: step {step_td} not in dataset.steps")
             return int(indices[0])
 
-        with WriteBehindBuffer(dataset.data) as array:
-            for cubelet in cube.iterate_cubelets():
-                data = cubelet.to_numpy()
-                # The cube yields raw earthkit fields; wrap for the Field properties.
-                field = Field(cube[cubelet.coords])
+        # Stream the write one region at a time.  Only one ``(base_date, step)``
+        # step_block is resident at a time; ``traj_point`` being the outermost
+        # cube axis guarantees each region is visited exactly once and
+        # contiguously.
+        data_array = dataset.data
+        assert data_array.chunks[0] == 1 and data_array.chunks[3] == 1, (
+            f"Trajectory streaming write requires base_dates/steps chunks == 1, got {data_array.chunks}"
+        )
+        n_variables = len(variables)
+        n_ensembles = data_array.shape[2]
+        n_cells = data_array.shape[4]
 
         current_key: tuple[int, int] | None = None
         step_block: Any = None
@@ -301,7 +307,8 @@ class TrajectoryGriddedCreator(GriddedCreator):
 
         for cubelet in cube.iterate_cubelets():
             data = cubelet.to_numpy()
-            field = cube[cubelet.coords]
+            # earthkit cubes hold raw fields: wrap for ``name`` / ``number``
+            field = Field(cube[cubelet.coords])
 
             # Recover basetime from field component paths (works for raw GRIB and wrapped fields alike)
             basetime = field.time.base_datetime()
@@ -313,15 +320,9 @@ class TrajectoryGriddedCreator(GriddedCreator):
                 else datetime.timedelta(hours=int(step_td_raw))
             )
 
-            # Recover variable name via the build.variable_naming remapping
-            # (param_level pattern), matching the names declared at init.
-            # Use field.get() so the remapping template {metadata.key} vars
-            # route correctly through earthkit 1.0's _get_single.
-            var_name = remapping(lambda k, default=None: field.get(k, default=default))("param_level", default=None)
-            if var_name is None:
-                var_name = str(field.metadata("param"))
+            var_name = field.name
+            number = field.number
 
-            number = _ensemble_member(field.get("ensemble.member", default=None))
             if number_to_index is None:
                 ens_idx = 0
             else:
@@ -352,29 +353,10 @@ class TrajectoryGriddedCreator(GriddedCreator):
                 current_key = key
                 step_block = np.full((n_variables, n_ensembles, n_cells), np.nan, dtype=data_array.dtype)
 
-                # The naming scheme (``build.variable_naming``) attached the
-                # variable name to the field when the input was built.
-                var_name = field.name
+            step_block[var_idx, ens_idx, :] = data
 
-                number = field.number
-                if number_to_index is None:
-                    ens_idx = 0
-                else:
-                    ens_idx = number_to_index.get(int(number))
-                    if ens_idx is None:
-                        raise ValueError(
-                            f"Trajectories: member number {number} not in the cube's "
-                            f"'number' coordinate {list(numbers)}"
-                        )
-
-                date_idx = basetime_index_of(basetime)
-                step_idx = step_index_of(step_td)
-
-                var_idx = var_to_idx.get(var_name)
-                if var_idx is None:
-                    raise ValueError(f"Trajectories: field variable {var_name!r} not in dataset variables")
-
-                array[(date_idx, var_idx, ens_idx, step_idx)] = data
+        # Flush the final region.
+        flush(current_key, step_block)
 
         # Detect silently-missing data. A source that returns no fields for this
         # group (e.g. a corrupt earthkit cache, a MARS gap, or an over-narrow

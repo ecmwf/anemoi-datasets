@@ -20,7 +20,6 @@ from anemoi.transform.grids import grid_registry
 from earthkit.data.utils.patterns import Pattern
 
 from anemoi.datasets.create.arguments import ValidDates
-from anemoi.datasets.create.flavour import RuleBasedFlavour
 
 from ..source import Source
 from . import source_registry

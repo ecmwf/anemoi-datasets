@@ -274,6 +274,9 @@ def _run(
 
     import requests
 
+    load_source = _mock_sources(name, get_test_data)
+
+    # FieldList.from_source (used by every source, including mars) calls earthkit.data.from_source
     with patch("earthkit.data.from_source", load_source):
         from anemoi.datasets.create.creator import VERSION
 

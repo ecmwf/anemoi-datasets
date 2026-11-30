@@ -354,3 +354,96 @@ class ZarrWithMissingDates(GriddedZarr):
     def label(self) -> str:
         """Return the label of the dataset."""
         return "zarr*"
+
+
+class ReIndex:
+    def __init__(self, data, shape, index_mapping):
+        self._len = shape[0]
+        self.data = data
+        self.shape = shape
+        self.index_mapping = index_mapping
+
+    def __getitem__(self, idx):
+
+        match idx:
+            case int():
+                return self.data[self.index_mapping[idx]]
+
+            case slice():
+                indices = list(range(*idx.indices(self._len)))
+                return np.stack([self.data[self.index_mapping[i]] for i in indices])
+
+            case list():
+                return np.stack([self.data[self.index_mapping[i]] for i in idx])
+
+            case tuple():
+                first, *rest = idx
+                match first:
+                    case int():
+                        return self.data[self.index_mapping[first], *rest]
+
+                    case slice():
+                        indices = list(range(*first.indices(self._len)))
+                        return np.stack([self.data[self.index_mapping[i], *rest] for i in indices])
+
+                    case list():
+                        return np.stack([self.data[self.index_mapping[i], *rest] for i in first])
+
+            case _:
+                raise TypeError(f"Unsupported index type: {type(idx)}")
+
+
+class ZarrWithMissingDatesFix(ZarrWithMissingDates):
+    """A zarr dataset with missing dates. Fix missing entries."""
+
+    def __init__(self, store: zarr.Group, path: str) -> None:
+
+        # First fix the dates
+
+        stored_dates = store["dates"][:]
+
+        start = stored_dates[0]
+        end = stored_dates[-1]
+        frequency = frequency_to_timedelta(store.attrs["frequency"])
+
+        missing_dates = store.attrs.get("missing_dates", [])
+        missing_dates = {np.datetime64(x, "s") for x in missing_dates}
+
+        actual_dates = []
+        date = start
+        i = 0
+        index_mapping = {}
+        while date <= end:
+            npdate = np.datetime64(date, "s")
+            if npdate not in missing_dates:
+                index_mapping[i] = len(index_mapping)
+            i += 1
+
+            actual_dates.append(npdate)
+            date += frequency
+
+        self._actual_dates = np.array(actual_dates)
+
+        super().__init__(store, path)
+
+        self.data = ReIndex(store["data"], self.shape, index_mapping)
+
+    def mutate(self):
+        return self
+
+    @property
+    def dates(self):
+        return self._actual_dates
+
+    @property
+    def label(self) -> str:
+        """Return the label of the dataset."""
+        return "zarr?"
+
+    @property
+    def shape(self):
+        s = super().shape
+        return (len(self._actual_dates), *s[1:])
+
+    def __len__(self):
+        return len(self._actual_dates)

@@ -64,10 +64,4 @@ class AnemoiDatasetSource(LegacySource):
                         field["ensemble"] = {"member": k + 1}
                     results.append(field)
 
-                    metadata["values"] = e
-
-                    results.append(metadata.copy())
-
-        print(results[0].keys())
-
         return FieldList.from_dicts(results)

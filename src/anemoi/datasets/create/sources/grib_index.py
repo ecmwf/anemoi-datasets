@@ -25,7 +25,6 @@ from cachetools import LRUCache
 
 from anemoi.datasets.create.arguments import Intervals
 from anemoi.datasets.create.arguments import ValidDates
-from anemoi.datasets.create.flavour import RuleBasedFlavour
 
 from ..source import Source
 from . import source_registry
