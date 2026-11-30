@@ -342,7 +342,6 @@ class Filter(Origin):
 
             key = (id(action), id(action_arguments))
             if key not in self._cache:
-
                 LOG.warning(f"No previous origin to combine with: {self}. Action: {action}")
                 LOG.warning(f"Connecting to action arguments {action_arguments}")
                 origins = set()
