@@ -41,7 +41,7 @@ dynamic = [
   "version",
 ]
 dependencies = [
-  "anemoi-transform>=0.6",  # minimum earthkit 1.0 support
+  "anemoi-transform>=0.6",                         # minimum earthkit 1.0 support
   "anemoi-utils[s3]>=0.5.12",
   "cfunits",
   "glom",
