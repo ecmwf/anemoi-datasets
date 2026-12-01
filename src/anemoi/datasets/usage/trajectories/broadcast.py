@@ -122,23 +122,57 @@ class GriddedAsTrajectory(Forwards):
         variables, ensembles, cells = self.forward.shape[1], self.forward.shape[2], self.forward.shape[3]
         return (len(self), variables, ensembles, len(self._steps), cells)
 
-    def _single(self, i: int) -> NDArray[Any]:
+    def _single(self, i: int, steps: NDArray[np.int64] | None = None) -> NDArray[Any]:
         """Return the broadcast field for a single base date.
 
         Parameters
         ----------
         i : int
             Index along the base-date axis.
+        steps : NDArray[np.int64], optional
+            Positions on the step axis to load. The default is all steps.
+            The method reads only the gridded fields of these steps.
 
         Returns
         -------
         NDArray[Any]
             An array of shape ``(variables, ensembles, steps, cells)``.
         """
-        # Look up the gridded field (variables, ensembles, cells) for the valid
-        # time of every step, and stack them along the step axis (position -2).
-        fields = [self.forward[int(k)] for k in self._index_map[i]]
+        # Find the gridded field (variables, ensembles, cells) for the valid
+        # time of each requested step. Stack the fields along the step axis (position -2).
+        rows = self._index_map[i] if steps is None else self._index_map[i][steps]
+        fields = [self.forward[int(k)] for k in rows]
         return np.stack(fields, axis=-2)
+
+    def _getitem_steps(self, n: tuple) -> NDArray[Any] | None:
+        """Read a tuple index. Load only the steps that the index selects.
+
+        Return None if this method cannot handle the index. The caller then loads all the
+        steps of the base dates and applies the index with numpy.
+        """
+        base, rest = n[0], list(n[1:])
+        step = rest[2] if len(rest) > 2 else slice(None)
+        if any(r is Ellipsis for r in n) or not isinstance(step, (slice, int, np.integer)) or isinstance(step, bool):
+            return None
+        if isinstance(base, (int, np.integer)):
+            bases, single = [int(base)], True
+        elif isinstance(base, slice):
+            bases, single = list(range(*base.indices(len(self)))), False
+        elif isinstance(base, (list, np.ndarray)):
+            bases, single = [int(b) for b in base], False
+        else:
+            return None
+
+        # Use the numpy rules for negative, stepped and out-of-range indices.
+        positions = np.arange(self._index_map.shape[1])[step]
+        if np.size(positions) == 0:
+            return None  # Nothing to read. The old path gives the correct dtype and shape.
+        drop_step_axis = np.ndim(positions) == 0
+        result = np.stack([self._single(b, np.atleast_1d(positions)) for b in bases])
+        if len(rest) > 2:
+            rest[2] = 0 if drop_step_axis else slice(None)
+        result = result[(slice(None), *rest)]
+        return result[0] if single else result
 
     def __getitem__(self, n: FullIndex) -> NDArray[Any]:
         """Return data for the given base-date index.
@@ -154,6 +188,11 @@ class GriddedAsTrajectory(Forwards):
             The requested slice of the 5-D array.
         """
         if isinstance(n, tuple):
+            # If the index allows it, load only the steps that it selects.
+            result = self._getitem_steps(n)
+            if result is not None:
+                return result
+
             # Resolve the base-date axis first (which inserts the step axis),
             # then apply the remaining indices with plain numpy semantics — the
             # underlying gridded array is 4-D, so a tuple cannot be forwarded.
