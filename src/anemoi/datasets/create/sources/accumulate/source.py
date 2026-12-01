@@ -14,8 +14,7 @@ import logging
 import warnings
 from typing import Any
 
-import earthkit.data
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform import FieldList
 from anemoi.utils.dates import frequency_to_timedelta
 from earthkit.data.core.temporary import temp_file
 from earthkit.data.encoders.grib import GribEncoder as _GribEncoder
@@ -198,9 +197,9 @@ class AccumulateSource(Source):
             raise ValueError("No accumulators were created, cannot produce accumulated datasource")
 
         output.close()
-        ds = earthkit.data.from_source("file", tmp.path).to_fieldlist()
+        ds = FieldList.from_source("file", tmp.path)
         if any(_was_set(t) for t in output.templates):
-            ds = new_fieldlist_from_list([_restore_components(f, t) for f, t in zip(ds, output.templates)])
+            ds = FieldList.from_fields([_restore_components(f, t) for f, t in zip(ds, output.templates)])
         ds._keep_file = tmp  # prevent deletion of temp file until ds is deleted
 
         LOG.debug(f"Created {len(ds)} accumulated fields:")

@@ -249,10 +249,10 @@ def test_grib_ensemble_with_filter(tmp_path) -> None:
     assert ds.shape[2] == len(members)
     assert [float(ds[0, 0, m, 0]) for m in range(len(members))] == members
 
-    mars = ds.variables_metadata["surface_pressure"]["mars"]
     # a rename of param names the variable, the MARS request keeps the source param
+    mars = ds.variables_metadata["surface_pressure"]["mars"]
     assert (mars["param"], mars["levtype"]) == ("sp", "sfc")
-    assert ds.variables_metadata["surface_pressure"]["units"] == "Pa"
+    assert ds.variables_metadata["surface_pressure"]["parameter"]["units"] == "Pa"
     assert zarr.open(created, mode="r").attrs["data_request"]["param_level"] == {"sfc": ["surface_pressure"]}
 
 
@@ -425,7 +425,8 @@ def test_units_set_by_a_filter(tmp_path, edition) -> None:
         "input": {"pipe": [{"grib": {"path": path}}, {"lnsp_to_sp": {}}]},
     }
 
-    assert open_dataset(create_dataset(recipe=recipe, output=None)).variables_metadata["sp"]["units"] == "Pa"
+    variables_metadata = open_dataset(create_dataset(recipe=recipe, output=None)).variables_metadata
+    assert variables_metadata["sp"]["parameter"]["units"] == "Pa"
 
 
 def test_check_variables_compatibility(tmp_path) -> None:
