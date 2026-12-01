@@ -18,42 +18,24 @@ from typing import Any
 from typing import DefaultDict
 
 import numpy as np
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.flavour import FLAVOUR_LEVTYPE_LABEL
 from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
+from anemoi.transform.metadata import RENAMED_PARAM_LABEL
 from anemoi.transform.metadata import component_value_to_mars
 from anemoi.transform.metadata import mars_value_to_component
 from anemoi.utils.dates import as_timedelta
 from anemoi.utils.humanize import seconds_to_human
 from anemoi.utils.humanize import shorten_list
+
+# Importing build_remapping from anemoi.transform.fields also applies the
+# earthkit-data 1.0 build_remapping compatibility shim (see that module).
 from earthkit.data.core.order import build_remapping
 from earthkit.data.field.grib.vertical import GribVerticalBuilder
 
-from anemoi.datasets.create.flavour import FLAVOUR_LEVEL_LABEL
-from anemoi.datasets.create.flavour import FLAVOUR_LEVTYPE_LABEL
 from anemoi.datasets.create.input.result import Result
-from anemoi.datasets.create.recipe.build import NAME_LEVEL_LABEL
 
 LOG = logging.getLogger(__name__)
 QUIET = set()
-
-# ---------------------------------------------------------------------------
-# earthkit 1.0rc12 compatibility shim:
-# earthkit.data.utils.unique.build_remapping always returns None (bug).
-# Patch it to actually return the built remapping.
-# Remove when fixed upstream.
-# ---------------------------------------------------------------------------
-import earthkit.data.utils.unique as _ekd_unique  # noqa: E402
-
-if not getattr(_ekd_unique, "_build_remapping_patched", False):
-    from earthkit.data.core.order import build_remapping as _core_build_remapping  # noqa: E402
-
-    def _patched_unique_build_remapping(remapping, patch):
-        if remapping is not None or patch is not None:
-            return _core_build_remapping(remapping, patch)
-        return None
-
-    _ekd_unique.build_remapping = _patched_unique_build_remapping
-    _ekd_unique._build_remapping_patched = True
 
 
 def _field_metadata_callable(field: Any) -> Any:
@@ -109,43 +91,6 @@ def _grib_key(field: Any, key: str) -> Any:
     if value is None and (grib := _grib_message(field)) is not None:
         value = grib.get(key, default=None)
     return value
-
-
-def _name_level(field: Any) -> Any:
-    """Return the level of a field's name (``{levelist}`` in ``build.variable_naming``), or None.
-
-    This is eccodes' ``levelist`` key, as earthkit-data 0.x gave it. eccodes has none for many single-level
-    fields (e.g. ECMWF soil layers or 10 m fields, filed under MARS ``levtype=sfc``), whose ``vertical.level``
-    is their GRIB level (7, 10). A flavour or a filter that sets the level of such a field is followed, also to
-    its GRIB level (a flavour records it on the field), and one that sets it to None removes it, as in 0.x.
-    Computed forcings have no level.
-    """
-    if _computed_forcing(field):
-        return None
-    # Only readable on fields no filter has changed
-    levelist = field.get("metadata.levelist", default=None)
-    if levelist is not None:
-        return levelist
-    level = field.get("vertical.level", default=None)
-    grib = _grib_message(field)
-    if level is None or grib is None or grib.get("levelist", default=None) is not None:
-        return level
-    if field.get(FLAVOUR_LEVEL_LABEL, default=False):
-        return level
-    # The filters that set the level of such a field change it (e.g. soil_to_levtype_sol)
-    return None if level == grib.get("level", default=None) else level
-
-
-def _with_name_levels(fields: Any) -> Any:
-    """Label each field with the level of its name, read by the ``{levelist}`` of the remapping."""
-    result, changed = [], False
-    for field in fields:
-        level = _name_level(field)
-        if field.get(NAME_LEVEL_LABEL, default=None) != level:
-            field = field.set(**{NAME_LEVEL_LABEL: level})
-            changed = True
-        result.append(field)
-    return new_fieldlist_from_list(result) if changed else fields
 
 
 def _ensemble_member(member: Any) -> int:
@@ -571,7 +516,8 @@ def _data_request(data: Any) -> dict[str, Any]:
             if not as_mars:
                 continue
 
-            param = as_mars["param"]
+            # A rename of ``param`` keeps the MARS param; the data request records the renamed one
+            param = field.get(RENAMED_PARAM_LABEL, default=None) or as_mars["param"]
             step = as_mars.get("step")
             levtype = as_mars.get("levtype", "sfc")
             levelist = as_mars.get("levelist", None)
@@ -653,16 +599,20 @@ class GriddedResult(Result):
 
         ds: Any = self.datasource
 
-        self.remapping: Any = self.context.remapping
         self.order_by: Any = self.context.order_by
+        # Composite synthetic keys (e.g. the trajectories layout's
+        # ``traj_point``) still need an earthkit remapping; field naming
+        # itself is carried by the ``labels.name`` label.
+        # earthkit-data only applies ``patch`` (e.g. ensemble members as ints, so that member 10
+        # sorts after 2) alongside a non-empty remapping: use an identity one when none is configured.
+        self.remapping: Any = getattr(self.context, "remapping", None) or {"labels.name": "{labels.name}"}
         self.start: float = time.time()
-        LOG.info("Sorting dataset %s %s", self.order_by, self.remapping)
+        LOG.info("Sorting dataset %s", self.order_by)
         assert self.order_by, self.order_by
 
         self.patches: dict[str, Any] = {"ensemble.member": _ensemble_member}
 
         try:
-            ds = _with_name_levels(ds)
             cube: Any = ds.to_cube(
                 self.order_by,
                 remapping=self.remapping,
@@ -700,7 +650,7 @@ class GriddedResult(Result):
         args : Any
             Additional arguments.
         remapping : Any
-            The remapping configuration.
+            The remapping for composite synthetic keys (e.g. ``traj_point``).
         patches : Any
             The patches configuration.
         """

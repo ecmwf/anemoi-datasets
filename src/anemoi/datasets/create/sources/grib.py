@@ -15,11 +15,11 @@ from typing import Any
 from anemoi.transform import Field
 from anemoi.transform import FieldList
 from anemoi.transform.fields import metadata_key
+from anemoi.transform.flavour import RuleBasedFlavour
 from anemoi.transform.grids import grid_registry
 from earthkit.data.utils.patterns import Pattern
 
 from anemoi.datasets.create.arguments import ValidDates
-from anemoi.datasets.create.flavour import RuleBasedFlavour
 
 from ..source import Source
 from . import source_registry

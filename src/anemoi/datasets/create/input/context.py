@@ -22,10 +22,13 @@ class Context(ABC):
     """Context for building input data."""
 
     def __init__(self, recipe) -> None:
+        from anemoi.transform.naming import create_naming
+
         self.recipe = recipe
         self.results = {}
         self.cache = {}
         self.use_grib_paramid = recipe.build.use_grib_paramid
+        self.naming = create_naming(recipe.build.variable_naming)
 
     def trace(self, emoji, *message) -> None:
 

@@ -34,9 +34,9 @@ class TrajectoryGriddedContext(Context):
     # coupled to the ``traj_point`` remapping key injected below, and
     # per-field placement in ``TrajectoryGriddedCreator.load_result`` reads
     # ``date/time/step`` from field metadata, so cube ordering does not
-    # affect the output. ``traj_point`` and ``param_level`` are remapped
-    # synthetic keys.
-    order_by: list[str] = ["traj_point", "param_level", "ensemble.member"]
+    # affect the output. ``traj_point`` is a remapped synthetic key and
+    # ``labels.name`` the field name attached by the naming scheme.
+    order_by: list[str] = ["traj_point", "labels.name", "ensemble.member"]
 
     def __init__(self, recipe: Any) -> None:
         super().__init__(recipe)
@@ -49,12 +49,10 @@ class TrajectoryGriddedContext(Context):
         # (basetime, step) pairs is not a Cartesian product of basetimes
         # and steps -- e.g. base_dates with frequency 12h starting at 00Z
         # but ending at 00Z (an odd number of basetimes).
-        remapping = dict(recipe.build.remapping)
-        remapping.setdefault("traj_point", "{time.base_datetime}_{time.step}")
-        self.remapping = build_remapping(remapping)
+        self.remapping = build_remapping({"traj_point": "{time.base_datetime}_{time.step}"})
 
     def create_result(self, argument: Any, data: Any) -> TrajectoryGriddedResult:
-        return TrajectoryGriddedResult(self, argument, data)
+        return TrajectoryGriddedResult(self, argument, self.naming(data))
 
     def matching_dates(self, filters: dict, group_of_dates: Any) -> Any:
         """Find dates that match between filters and group_of_dates.

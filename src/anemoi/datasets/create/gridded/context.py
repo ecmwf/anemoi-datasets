@@ -13,7 +13,6 @@ from typing import Any
 
 from anemoi.transform.fields import new_field_with_metadata
 from anemoi.transform.fields import new_fieldlist_from_list
-from earthkit.data.core.order import build_remapping
 
 from anemoi.datasets.create.gridded.result import SimpleGriddedResult
 from anemoi.datasets.create.input.context import Context
@@ -38,8 +37,9 @@ class SimpleGriddedContext(Context):
     # Use ``time.valid_datetime`` (the time component path) rather than
     # ``metadata.valid_datetime`` (raw GRIB metadata path): the time-component
     # path survives field.set() wrapping (e.g. new_field_with_metadata) whereas
-    # the raw-metadata path does not.
-    order_by: list[str] = ["time.valid_datetime", "param_level", "ensemble.member"]
+    # the raw-metadata path does not. ``labels.name`` is the field name
+    # attached by the naming scheme (see ``anemoi.transform.naming``).
+    order_by: list[str] = ["time.valid_datetime", "labels.name", "ensemble.member"]
 
     def __init__(self, recipe: Any) -> None:
         """Initialise a SimpleGriddedContext instance.
@@ -51,8 +51,6 @@ class SimpleGriddedContext(Context):
         """
 
         super().__init__(recipe)
-
-        self.remapping = build_remapping(recipe.build.remapping)
 
     def create_result(self, argument: Any, data: Any) -> SimpleGriddedResult:
         """Create a SimpleGriddedResult object for the given argument and data.
@@ -69,6 +67,12 @@ class SimpleGriddedContext(Context):
         SimpleGriddedResult
             The created SimpleGriddedResult instance.
         """
+        import pandas as pd
+
+        # A tabular source (DataFrame) cannot be named: SimpleGriddedResult reports it
+        # with a hint to use the tabular layout.
+        if not isinstance(data, pd.DataFrame):
+            data = self.naming(data)
         return SimpleGriddedResult(self, argument, data)
 
     def matching_dates(self, filters: dict, group_of_dates: Any) -> GroupOfDates:
