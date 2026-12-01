@@ -11,6 +11,7 @@
 import logging
 from typing import Any
 
+
 from anemoi.datasets.create.gridded.result import SimpleGriddedResult
 from anemoi.datasets.create.input.context import Context
 from anemoi.datasets.dates.groups import GroupOfDates
