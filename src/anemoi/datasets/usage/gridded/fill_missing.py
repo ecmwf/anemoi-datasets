@@ -70,6 +70,9 @@ class MissingDatesFill(Forwards):
         if any(index[i].start >= index[i].stop for i in changes):
             raise IndexError(f"Index out of range for shape {self.shape}")
 
+        # dates is never empty here: __getitem__ reads self.forward[n] first, which handles any slice
+        # touching no missing date (including empty slices), so _get_tuple only runs when at least
+        # one date is missing.
         dates = range(index[0].start, index[0].stop, index[0].step)
         rest = index[1:]
 
