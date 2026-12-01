@@ -266,7 +266,8 @@ def test_grib_ensemble_with_filter(tmp_path) -> None:
     assert [float(ds[0, 0, m, 0]) for m in range(len(members))] == members
 
     mars = ds.variables_metadata["surface_pressure"]["mars"]
-    assert (mars["param"], mars["levtype"]) == ("surface_pressure", "sfc")
+    # a rename of param names the variable, the MARS request keeps the source param
+    assert (mars["param"], mars["levtype"]) == ("sp", "sfc")
     assert ds.variables_metadata["surface_pressure"]["units"] == "Pa"
     assert zarr.open(created, mode="r").attrs["data_request"]["param_level"] == {"sfc": ["surface_pressure"]}
 
@@ -662,27 +663,16 @@ def test_variable_names_of_single_level_fields(tmp_path, edition, flavour, filte
     assert open_dataset(create_dataset(recipe=recipe, output=None)).variables == expected
 
 
-class _WithoutGetGrib:
-    """A field as it would be if earthkit-data renamed its private ``Field._get_grib``."""
-
-    def __init__(self, field) -> None:
-        self._field = field
-
-    def __getattr__(self, name: str) -> Any:
-        if name == "_get_grib":
-            raise AttributeError(name)
-        return getattr(self._field, name)
-
-
-def test_grib_message_without_accessor(tmp_path) -> None:
+def test_grib_message_without_accessor(tmp_path, monkeypatch) -> None:
     """Without ``Field._get_grib``, reading the masked GRIB keys of a GRIB field fails instead of returning nothing,
     and fields not from GRIB (xarray, computed forcings) still have none.
     """
     import earthkit.data as ekd
     import xarray as xr
-    from anemoi.transform.fields import new_field_from_numpy
-
-    from anemoi.datasets.create.gridded.result import _grib_message, _name_level
+    from anemoi.transform import Field
+    from anemoi.transform.fields import EarthkitField
+    from anemoi.transform.grib import grib_message as _grib_message
+    from anemoi.transform.naming.template import name_level as _name_level
 
     path = _write_grib(
         tmp_path / "stl2.grib",
@@ -701,11 +691,7 @@ def test_grib_message_without_accessor(tmp_path) -> None:
     # renamed, as by a filter: the single GRIB keys are masked
     grib = ekd.from_source("file", path).to_fieldlist()[0].set(**{"parameter.variable": "soil"})
     assert _name_level(grib) is None
-    with pytest.raises(RuntimeError, match="_get_grib"):
-        _name_level(_WithoutGetGrib(grib))
-
-    forcing = new_field_from_numpy(np.ones(grib.shape), template=grib, param="cos_latitude")
-    assert _grib_message(_WithoutGetGrib(forcing)) is None
+    forcing = Field.from_numpy(np.ones(grib.shape), template=grib, param="cos_latitude")
 
     lat, lon = np.arange(50.0, 44.0, -1.0), np.arange(0.0, 6.0, 1.0)
     xr.Dataset(
@@ -717,8 +703,14 @@ def test_grib_message_without_accessor(tmp_path) -> None:
         },
     ).to_netcdf(tmp_path / "t2m.nc")
     field = ekd.from_source("file", str(tmp_path / "t2m.nc")).to_fieldlist()[0]
-    assert _grib_message(_WithoutGetGrib(field)) is None
-    assert _name_level(_WithoutGetGrib(field)) is None
+
+    # as if earthkit-data renamed its private Field._get_grib
+    monkeypatch.delattr(EarthkitField, "_get_grib")
+    with pytest.raises(RuntimeError, match="_get_grib"):
+        _name_level(grib)
+    assert _grib_message(forcing) is None
+    assert _grib_message(field) is None
+    assert _name_level(field) is None
 
 
 @pytest.mark.parametrize("edition", [1, 2])

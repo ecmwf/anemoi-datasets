@@ -24,7 +24,6 @@ from anemoi.datasets.dates.groups import TrajectoryGroups
 
 from ..dataset import Dataset
 from ..gridded.creator import GriddedCreator
-from ..gridded.result import _ensemble_member
 from ..statistics import TrajectoryStatisticsCollector
 from .context import TrajectoryGriddedContext
 
@@ -248,12 +247,6 @@ class TrajectoryGriddedCreator(GriddedCreator):
         variables = list(dataset.get_metadata("variables"))
         var_to_idx = {v: i for i, v in enumerate(variables)}
 
-        # Use the same remapping (``build.variable_naming``) that named the
-        # variables at init time, so e.g. wave spectra are recovered as
-        # ``{param}_{directionNumber}_{frequencyNumber}`` rather than bare
-        # ``param``/``param_levelist``.
-        remapping = result.context.remapping
-
         # Map GRIB member numbers to positions on the ensemble axis.  Member
         # numbering schemes vary (0-based with control, 1-based perturbed
         # members, ...), so the number cannot be used as an index directly.
@@ -315,15 +308,10 @@ class TrajectoryGriddedCreator(GriddedCreator):
                 else datetime.timedelta(hours=int(step_td_raw))
             )
 
-            # Recover variable name via the build.variable_naming remapping
-            # (param_level pattern), matching the names declared at init.
-            # Use field.get() so the remapping template {metadata.key} vars
-            # route correctly through earthkit 1.0's _get_single.
-            var_name = remapping(lambda k, default=None: field.get(k, default=default))("param_level", default=None)
-            if var_name is None:
-                var_name = str(field.metadata("param"))
+            var_name = field.get("labels.name")
+            member = field.get("ensemble.member", default=None)
+            number = 0 if member is None else int(member)
 
-            number = _ensemble_member(field.get("ensemble.member", default=None))
             if number_to_index is None:
                 ens_idx = 0
             else:

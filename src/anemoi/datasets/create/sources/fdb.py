@@ -12,10 +12,10 @@ from typing import Any
 
 import earthkit.data as ekd
 from anemoi.transform import Field, FieldList
+from anemoi.transform.flavour import RuleBasedFlavour
 from anemoi.transform.grids import grid_registry
 
 from anemoi.datasets.create.arguments import Intervals, ValidDates
-from anemoi.datasets.create.flavour import RuleBasedFlavour
 from anemoi.datasets.create.intervals import timedelta_to_step
 
 from ..source import Source
