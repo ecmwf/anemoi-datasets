@@ -22,8 +22,25 @@ LOG = logging.getLogger(__name__)
 class TrajectoryGriddedContext(Context):
     """Context for building trajectories output data.
 
-    This class extends the base Context to provide additional logic and configuration
-    for trajectories datasets, including remapping, grid flattening, and origin tracking.
+    This class extends the base Context to provide additional logic and
+    configuration for trajectories datasets.
+
+    Origin tracking for trajectories works exactly as for plain gridded
+    data and is fully inherited from the base :class:`Context`:
+
+    - Every source/filter action tags the fields it produces with an
+      origin (``labels.anemoi_origin``), via :meth:`Context.origin`. A
+      trajectory dataset retrieves the *same* variables for many
+      ``(basetime, step)`` pairs, but each retrieval flows through the
+      same action objects, so all the fields of one variable share one
+      origin object — the trajectory structure lives in the time
+      metadata (``time.base_datetime``, ``time.step``), not in the
+      origin.
+    - The origins are collected per variable by
+      ``SimpleGriddedResult._collect_origins`` (which
+      :class:`TrajectoryGriddedResult` inherits) and written to the
+      dataset metadata by ``GriddedCreator.collect_metadata`` (which
+      ``TrajectoryGriddedCreator`` inherits).
     """
 
     # Fixed cube ordering for trajectories: a single composite ``traj_point``
@@ -50,6 +67,16 @@ class TrajectoryGriddedContext(Context):
         self.remapping = build_remapping({"traj_point": "{time.base_datetime}_{time.step}"})
 
     def create_result(self, argument: Any, data: Any) -> TrajectoryGriddedResult:
+        """Wrap the built input into a result, after naming the fields.
+
+        By the time this is called, every field already carries its origin
+        (``labels.anemoi_origin``, attached by the actions while the input
+        was built — for trajectories that means every ``(basetime, step)``
+        retrieval of every source and filter). The naming pass attaches
+        ``labels.name`` on top; ``set()`` preserves the origin label, so the
+        result fields carry both, and ``_collect_origins`` can later group
+        variable names by origin.
+        """
         return TrajectoryGriddedResult(self, argument, self.naming(data))
 
     def matching_dates(self, filters: dict, group_of_dates: Any) -> Any:
