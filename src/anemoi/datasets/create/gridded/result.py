@@ -345,7 +345,7 @@ class GriddedResult(Result):
             f"Expected group_of_dates to be a GroupOfDates or ForecastDates, got {type(self.group_of_dates)}: {self.group_of_dates}"
         )
 
-        self._origins = []
+        self._origins = None
         # Used to check if units are consistent across fields for the same variable
         self._past_units = {}
 
@@ -356,8 +356,57 @@ class GriddedResult(Result):
 
     @property
     def origins(self) -> dict[str, Any]:
-        """Return a dictionary with the parameters needed to retrieve the data origins."""
+        """Return a dictionary with the origin (source and filters) of each variable."""
+        if self._origins is None:
+            self._origins = self._collect_origins()
         return {"version": 1, "origins": self._origins}
+
+    def _collect_origins(self) -> list[dict[str, Any]]:
+        """Group the variables by origin, from the fields' labels.
+
+        Each field carries its origin in the ``labels.anemoi_origin`` label
+        (attached by the source and filter actions) and its variable name in
+        ``labels.name`` (attached by the naming scheme).
+
+        For trajectories this iterates the fields of every ``(basetime,
+        step)`` pair of the group. A variable's fields all share the same
+        origin object regardless of the trajectory point they belong to
+        (the actions tag every retrieval with the same ``Source``/``Pipe``
+        instance), so the grouping below naturally collapses a whole
+        trajectory dataset to one origin entry per variable — identical in
+        shape to the plain gridded case.
+
+        Origins are first grouped per ensemble member; a variable whose
+        members come from different origins is not supported (asserted
+        below).
+        """
+        origins_per_number: DefaultDict[Any, DefaultDict[Any, set]] = defaultdict(lambda: defaultdict(set))
+
+        for fs in self.datasource:
+            o = fs.get("labels.anemoi_origin", default=None)
+            if o is None:
+                raise ValueError(f"Field {fs} carries no origin (labels.anemoi_origin)")
+            name = fs.name
+            number = fs.number
+
+            assert name not in origins_per_number[number][o], name
+            origins_per_number[number][o].add(name)
+
+        origins_per_variables: DefaultDict[Any, DefaultDict[Any, set]] = defaultdict(lambda: defaultdict(set))
+        for number, origins in origins_per_number.items():
+            for origin, names in origins.items():
+                for name in names:
+                    origins_per_variables[name][origin].add(number)
+
+        origins = defaultdict(set)
+
+        # Check if all members of a variable have the same origins
+        for name, origin_number in origins_per_variables.items():
+            # For now we do not support variables with members from different origins
+            assert len(origin_number) == 1, origin_number
+            origins[list(origin_number.keys())[0]].add(name)
+
+        return [{"origin": k.as_dict(), "variables": sorted(v)} for k, v in origins.items()]
 
     def get_cube(self) -> Any:
         """Retrieve the data cube for the result.

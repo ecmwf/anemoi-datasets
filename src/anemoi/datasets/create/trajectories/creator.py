@@ -85,7 +85,15 @@ class TrajectoryGriddedCreator(GriddedCreator):
         return base_dates[0] + step_start, base_dates[-1] + step_end
 
     def collect_metadata(self, metadata: dict):
-        """Collect metadata for the trajectories dataset."""
+        """Collect metadata for the trajectories dataset.
+
+        ``super().collect_metadata`` (the gridded creator) writes
+        ``metadata["origins"]`` from ``self.minimal_input`` — a one-date
+        selection of the input. For trajectories that selection is one
+        ``(basetime, step)`` group, which retrieves every variable through
+        the same sources and filters as the full dataset, so the collected
+        per-variable origins are representative of all trajectory points.
+        """
         super().collect_metadata(metadata)
         metadata["layout"] = "trajectories"
         metadata["steps"] = self.recipe.steps.model_dump(mode="json")
