@@ -59,6 +59,12 @@ trajectory.
 You can override this behaviour by setting either the `start` parameter
 or the `end` parameter in the `statistics` config.
 
+For :ref:`tabular datasets <layouts-tabular>`, explicit absolute
+statistics boundaries are applied to the actual observation timestamps,
+including sub-daily observations. Both boundaries are inclusive.
+Default and percentage-based date selection continue to use the daily
+date axis.
+
 Example configuration gathering statistics from 2000 to 2020:
 
 .. code:: yaml

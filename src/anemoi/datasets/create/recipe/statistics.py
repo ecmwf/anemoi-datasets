@@ -107,6 +107,47 @@ class Statistics(BaseModel):
 
         return StatisticsFilter(start, end)
 
+    def tabular_statistics_filter(self, dates, last_date):
+        """Build a statistics filter for irregular tabular observations.
+
+        Daily epochs are used for default and relative date selection,
+        but explicit absolute boundaries must not be rounded to them.
+        """
+        default_start, default_end = self.default_statistics_dates(dates)
+
+        # An empty date axis lets the existing date helpers parse
+        # absolute boundaries without rounding to artificial epochs.
+        empty_dates = np.empty(0, dtype=dates.dtype)
+
+        def resolve(value, default, parser):
+            if value is None:
+                return default
+
+            if isinstance(value, str) and (value.endswith("%") or (":" in value and "-" not in value)):
+                return parser(value, dates)
+
+            return parser(value, empty_dates)
+
+        start = resolve(self.start, default_start, as_first_date)
+        end = resolve(self.end, default_end, as_last_date)
+
+        # Restrict the interval to the actual observation coverage.
+        start = max(
+            np.datetime64(start).astype(dates.dtype),
+            dates[0],
+        )
+        end = min(
+            np.datetime64(end).astype(dates.dtype),
+            np.datetime64(last_date).astype(dates.dtype),
+        )
+
+        if start > end:
+            raise ValueError(f"Invalid tabular statistics date range: start={start}, end={end}")
+
+        LOG.info(f"Using tabular statistics date range: start={start}, end={end}")
+
+        return StatisticsFilter(start, end)
+
     def trajectory_statistics_filter(self, base_dates, steps) -> "TrajectoryStatisticsFilter":
         """Build an envelope filter for a trajectory dataset.
 
