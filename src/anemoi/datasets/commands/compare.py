@@ -328,6 +328,12 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
         "metadata.recipe.output.flatten_grid",
         "metadata.recipe.output.order_by",
         "metadata.flatten_grid",
+        # Field naming moved to anemoi.transform.naming ('variable_naming' in
+        # the metadata): fields carry their name in the labels.name label and
+        # no earthkit remapping is used any more.  References created before
+        # this change still store a 'remapping' key.
+        "metadata.remapping",
+        "metadata.recipe.build.remapping",
         # earthkit 1.0 wrapped fields do not expose metadata.startStep /
         # metadata.endStep, so period and process are not computed for
         # accumulated variables (startStep == endStep == None skips the block
@@ -335,6 +341,11 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
         # but are absent in earthkit-1.0 output.
         "metadata.variables_metadata.*.period",
         "metadata.variables_metadata.*.process",
+        # The 'variable/1' serialisation schema stores units under
+        # parameter.units; references built with the legacy schema store a
+        # top-level units key. The added parameter/vertical/schema keys are
+        # reported as non-fatal Added entries.
+        "metadata.variables_metadata.*.units",
     ]
 
     if type(reference) is not type(actual):
@@ -396,12 +407,14 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
             except (ValueError, TypeError):
                 pass
             # Treat unit strings that are physically equivalent as equal
-            # (e.g. 'K' == 'kelvin', 'dimensionless' == '').
+            # (e.g. 'K' == 'kelvin', 'dimensionless' == ''). Units.from_any
+            # also normalises strings pint cannot parse, so GRIB prose such
+            # as 'm of water equivalent' matches its earthkit-normalised
+            # form 'm.of.water.equivalent'.
             try:
-                import pint as _pint
+                from earthkit.utils.units.units import Units
 
-                _ureg = _pint.UnitRegistry()
-                if _ureg.Unit(reference) == _ureg.Unit(actual):
+                if Units.from_any(reference) == Units.from_any(actual):
                     return
             except Exception:
                 pass

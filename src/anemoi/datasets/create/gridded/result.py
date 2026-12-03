@@ -7,7 +7,6 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-import datetime
 import itertools
 import logging
 import math
@@ -18,42 +17,20 @@ from typing import Any
 from typing import DefaultDict
 
 import numpy as np
-from anemoi.transform.fields import new_fieldlist_from_list
-from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
-from anemoi.transform.metadata import component_value_to_mars
-from anemoi.transform.metadata import mars_value_to_component
-from anemoi.utils.dates import as_timedelta
+from anemoi.transform.metadata import RENAMED_PARAM_LABEL
+from anemoi.transform.variables import Variable
+from anemoi.transform.variables.retrieval import retrieval_system
 from anemoi.utils.humanize import seconds_to_human
 from anemoi.utils.humanize import shorten_list
-from earthkit.data.core.order import build_remapping
-from earthkit.data.field.grib.vertical import GribVerticalBuilder
 
-from anemoi.datasets.create.flavour import FLAVOUR_LEVEL_LABEL
-from anemoi.datasets.create.flavour import FLAVOUR_LEVTYPE_LABEL
+# Importing build_remapping from anemoi.transform.fields also applies the
+# earthkit-data 1.0 build_remapping compatibility shim (see that module).
+from earthkit.data.core.order import build_remapping
+
 from anemoi.datasets.create.input.result import Result
-from anemoi.datasets.create.recipe.build import NAME_LEVEL_LABEL
 
 LOG = logging.getLogger(__name__)
 QUIET = set()
-
-# ---------------------------------------------------------------------------
-# earthkit 1.0rc12 compatibility shim:
-# earthkit.data.utils.unique.build_remapping always returns None (bug).
-# Patch it to actually return the built remapping.
-# Remove when fixed upstream.
-# ---------------------------------------------------------------------------
-import earthkit.data.utils.unique as _ekd_unique  # noqa: E402
-
-if not getattr(_ekd_unique, "_build_remapping_patched", False):
-    from earthkit.data.core.order import build_remapping as _core_build_remapping  # noqa: E402
-
-    def _patched_unique_build_remapping(remapping, patch):
-        if remapping is not None or patch is not None:
-            return _core_build_remapping(remapping, patch)
-        return None
-
-    _ekd_unique.build_remapping = _patched_unique_build_remapping
-    _ekd_unique._build_remapping_patched = True
 
 
 def _field_metadata_callable(field: Any) -> Any:
@@ -89,174 +66,9 @@ _KNOWN_VARIABLES: dict[str, dict[str, bool]] = {
 }
 
 
-def _grib_message(field: Any) -> Any:
-    """Return the GRIB message behind a field, also after filters changed it, or None for fields not from GRIB.
-
-    Raises if earthkit-data no longer has the accessor, rather than reading no GRIB keys.
-    """
-    # Private, but earthkit-data has no public route to the GRIB keys that set() masked: its GRIB encoder uses it too
-    get_grib = getattr(field, "_get_grib", None)
-    if get_grib is not None:
-        return get_grib()
-    if field.get(collections="metadata.ls") and not _computed_forcing(field):
-        raise RuntimeError(f"earthkit-data has no Field._get_grib(): cannot read the GRIB keys of {field}")
-    return None
-
-
-def _grib_key(field: Any, key: str) -> Any:
-    """Return a raw GRIB key, from the field's GRIB message when filters mask the single key."""
-    value = field.get(f"metadata.{key}", default=None)
-    if value is None and (grib := _grib_message(field)) is not None:
-        value = grib.get(key, default=None)
-    return value
-
-
-def _name_level(field: Any) -> Any:
-    """Return the level of a field's name (``{levelist}`` in ``build.variable_naming``), or None.
-
-    This is eccodes' ``levelist`` key, as earthkit-data 0.x gave it. eccodes has none for many single-level
-    fields (e.g. ECMWF soil layers or 10 m fields, filed under MARS ``levtype=sfc``), whose ``vertical.level``
-    is their GRIB level (7, 10). A flavour or a filter that sets the level of such a field is followed, also to
-    its GRIB level (a flavour records it on the field), and one that sets it to None removes it, as in 0.x.
-    Computed forcings have no level.
-    """
-    if _computed_forcing(field):
-        return None
-    # Only readable on fields no filter has changed
-    levelist = field.get("metadata.levelist", default=None)
-    if levelist is not None:
-        return levelist
-    level = field.get("vertical.level", default=None)
-    grib = _grib_message(field)
-    if level is None or grib is None or grib.get("levelist", default=None) is not None:
-        return level
-    if field.get(FLAVOUR_LEVEL_LABEL, default=False):
-        return level
-    # The filters that set the level of such a field change it (e.g. soil_to_levtype_sol)
-    return None if level == grib.get("level", default=None) else level
-
-
-def _with_name_levels(fields: Any) -> Any:
-    """Label each field with the level of its name, read by the ``{levelist}`` of the remapping."""
-    result, changed = [], False
-    for field in fields:
-        level = _name_level(field)
-        if field.get(NAME_LEVEL_LABEL, default=None) != level:
-            field = field.set(**{NAME_LEVEL_LABEL: level})
-            changed = True
-        result.append(field)
-    return new_fieldlist_from_list(result) if changed else fields
-
-
 def _ensemble_member(member: Any) -> int:
     """Return ``ensemble.member`` (a string in earthkit 1.x) as an int, with 0 for deterministic fields."""
     return 0 if member is None else int(member)
-
-
-def _raw_key(field: Any, key: str, collection: str) -> Any:
-    """Return a raw GRIB key, from ``metadata.<collection>`` when filters mask the single key."""
-    value = field.get(f"metadata.{key}", default=None)
-    if value is None:
-        value = (field.get(collections=f"metadata.{collection}") or {}).get(key)
-    return value
-
-
-def _computed_forcing(field: Any) -> bool:
-    """Whether a field is a computed forcing, whose GRIB metadata (if any) is its template's."""
-    return _KNOWN_VARIABLES.get(field.get("parameter.variable", default=None), {}).get("computed_forcing", False)
-
-
-def _levtype_set(field: Any, level_type: Any, grib: Any) -> str | None:
-    """Return the MARS levtype of a GRIB field's level type if a flavour or a filter set it, else None.
-
-    Flavours and filters set a MARS levtype, which earthkit-data stores under its own name for the ones it knows
-    (``sfc`` as ``surface``) and as it is for the others (``sol``). A level type decoded from the GRIB message is
-    left to eccodes' levtype: MARS files some under several levtypes (``height_above_ground_level`` is ``sfc`` or
-    ``hl``) and has none for others (``mean_sea``, or COSMO's ``surface`` for HSURF).
-    """
-    if level_type is None:
-        return None
-    levtype = component_value_to_mars("levtype", level_type)
-    if field.get(FLAVOUR_LEVTYPE_LABEL, default=False):
-        return levtype
-    if mars_value_to_component("levtype", levtype) != level_type:
-        return None
-    if level_type == GribVerticalBuilder.build(grib).component.level_type():
-        return None
-    return levtype
-
-
-def _mars_request(field: Any) -> dict[str, Any]:
-    """Return the MARS request of a field, or an empty dict for computed forcings.
-
-    Filters leave ``metadata.mars`` as it was before them, so the keys the components
-    carry are read from the components and the collection provides the others.
-    The result keeps the keys and values earthkit-data 0.x gave (eccodes' mars namespace,
-    or the "default" namespace for sources without one, such as xarray).
-    """
-    if _computed_forcing(field):
-        return {}
-
-    param = field.get("parameter.variable", default=None)
-    member = field.get("ensemble.member", default=None)
-
-    raw = field.get(collections="metadata.mars") or field.get(collections="metadata.default") or {}
-    md = {k: v for k, v in raw.items() if k not in ("param", "levtype", "levelist", "date", "time", "step", "number")}
-
-    if param in (None, "unknown"):
-        param = str(_raw_key(field, "paramId", "parameter") or "unknown")
-    md["param"] = param
-
-    level = field.get("vertical.level", default=None)
-    level_type = field.get("vertical.level_type", default=None)
-    # The single GRIB key is only readable on fields no filter has changed, where it is eccodes' own levtype
-    levtype = field.get("metadata.levtype", default=None)
-    grib = _grib_message(field)
-    if levtype is None and grib is not None:
-        levtype = _levtype_set(field, level_type, grib) or raw.get("levtype")
-    levtype = (
-        levtype
-        or LEVEL_TYPE_TO_LEVTYPE.get(level_type)
-        or raw.get("levtype")
-        or ("sfc" if level is None else level_type)
-    )
-    md["levtype"] = levtype
-    # eccodes gives some surface-like fields a levelist (e.g. cloudTop, COSMO's HSURF), which a flavour sets to None.
-    # Other GRIB fields have none, also when a flavour or a filter sets a level type (e.g. soil_to_levtype_sol).
-    if "levelist" in raw or (grib is None and levtype != "sfc" and level is not None):
-        md["levelist"] = level
-
-    base = field.get("time.base_datetime", default=None)
-    if base is not None:
-        md["date"] = int(base.strftime("%Y%m%d"))
-        md["time"] = base.hour * 100 + base.minute
-
-    step = field.get("time.step", default=None)
-    if step is not None:
-        hours, rest = divmod(step, datetime.timedelta(hours=1))
-        md["step"] = f"{step // datetime.timedelta(minutes=1)}m" if rest else hours
-        # eccodes spells a zero step in the message's unit when it is below an hour ("0m"), keep it unless the
-        # field was moved in time (e.g. by repeated-dates)
-        moved = (md.get("date"), md.get("time")) != (raw.get("date"), raw.get("time"))
-        if not step and isinstance(raw.get("step"), str) and not moved:
-            md["step"] = raw["step"]
-
-    if "number" in raw or (not raw and member is not None):
-        md["number"] = _ensemble_member(member)
-
-    if not raw:
-        # Keys earthkit-data 0.x's "default" namespace added for sources without a mars namespace (xarray)
-        md["variable"] = param
-        if "levelist" in md:
-            md["level"] = md["levelist"]
-        units = field.get("labels.units", default=None)
-        if units is not None:
-            md["units"] = units
-        valid = field.get("time.valid_datetime", default=None)
-        if valid is not None:
-            md["valid_datetime"] = valid.isoformat()
-
-    return md
 
 
 def _resolution(field: Any) -> Any:
@@ -320,6 +132,13 @@ def _mars_area_and_grid(field: Any) -> tuple[Any, Any]:
 def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) -> dict[str, Any]:
     """Retrieve metadata for the given variables and cube.
 
+    One representative field per variable (and per ensemble member /
+    trajectory point) is serialised via
+    ``Variable.from_field(...).as_dict()`` (the ``variable/1`` schema);
+    this function only walks the cube, merges the per-member ``mars``
+    request dictionaries, enforces units consistency across calls, and
+    overlays the known computed-forcing flags.
+
     Parameters
     ----------
     variables : tuple of str
@@ -333,7 +152,7 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
     Returns
     -------
     dict
-        The metadata dictionary.
+        The metadata dictionary, keyed by variable name.
     """
     assert isinstance(variables, tuple), variables
 
@@ -362,9 +181,6 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
 
         return result
 
-    mars: dict[str, Any] = {}
-    other: DefaultDict[str, dict[str, Any]] = defaultdict(dict)
-
     # Find the axis that corresponds to the variables dimension — the one whose
     # values are the variable names.  This is position-agnostic so it works for
     # both 3-key (gridded) and 5-key (trajectories, [date, time, step,
@@ -380,9 +196,12 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
         raise ValueError(f"Could not find variables axis among {list(cube.user_coords.keys())}; variables={variables}")
 
     # We hold the first axis fixed (so we only walk one "row" of the cube) and
-    # collect one representative field per variable.
+    # collect one representative field per variable (per remaining axis value,
+    # e.g. per ensemble member).
     seen_variables: set[str] = set()
     primary_axis_value: Any = None
+    result: dict[str, dict[str, Any]] = {}
+
     for c in cube.iterate_cubelets():
         if primary_axis_value is None:
             primary_axis_value = c._coords_names[0]
@@ -392,110 +211,9 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
 
         current_variable = c._coords_names[variables_axis_idx]
 
-        f = cube[c.coords]
-        md = _mars_request(f)
-        computed = _computed_forcing(f)
+        md = Variable.from_field(current_variable, cube[c.coords]).as_dict()
 
-        startStep = _raw_key(f, "startStep", "time")
-        if startStep is not None:
-            startStep = as_timedelta(startStep)
-
-        endStep = _raw_key(f, "endStep", "time")
-        if endStep is not None:
-            endStep = as_timedelta(endStep)
-
-        # Keys outside the metadata collections, which filters mask (e.g. a rename after an accumulate)
-        stepTypeForConversion = _grib_key(f, "stepTypeForConversion")
-        stepType = _raw_key(f, "stepType", "time")
-        typeOfStatisticalProcessing = _grib_key(f, "typeOfStatisticalProcessing")
-        timeRangeIndicator = _grib_key(f, "timeRangeIndicator")
-
-        # GRIB1 precipitation accumulations are not correctly encoded
-        if startStep == endStep and stepTypeForConversion == "accum":
-            # in such case of incorrect encoding, P1 refers to endStep and P2 to startStep.
-            # Note that this is, on purpose, the opposite of the usual convention.
-            endStep = as_timedelta(_grib_key(f, "P1"))
-            startStep = as_timedelta(_grib_key(f, "P2"))
-
-        if startStep is not None and endStep is not None:
-            assert endStep >= startStep, (startStep, endStep, md)
-
-        if startStep != endStep and not computed:
-            # https://codes.ecmwf.int/grib/format/grib2/ctables/4/10/
-            TYPE_OF_STATISTICAL_PROCESSING: dict[int | None, str | None] = {
-                None: None,
-                0: "average",
-                1: "accumulation",
-                2: "maximum",
-                3: "minimum",
-                4: "difference(end-start)",
-                5: "root_mean_square",
-                6: "standard_deviation",
-                7: "covariance",
-                8: "difference(start-end)",
-                9: "ratio",
-                10: "standardized_anomaly",
-                11: "summation",
-                100: "severity",
-                101: "mode",
-            }
-
-            # https://codes.ecmwf.int/grib/format/grib1/ctable/5/
-
-            TIME_RANGE_INDICATOR: dict[int, str] = {
-                4: "accumulation",
-                3: "average",
-            }
-
-            STEP_TYPE_FOR_CONVERSION: dict[str, str] = {
-                "min": "minimum",
-                "max": "maximum",
-                "accum": "accumulation",
-                "avg": "average",
-            }
-
-            #
-            # A few patches
-            #
-
-            PATCHES: dict[str, str] = {
-                "10fg6": "maximum",
-                "mntpr3": "minimum",  # Not in param db
-                "mntpr6": "minimum",  # Not in param db
-                "mxtpr3": "maximum",  # Not in param db
-                "mxtpr6": "maximum",  # Not in param db
-            }
-
-            process = TYPE_OF_STATISTICAL_PROCESSING.get(typeOfStatisticalProcessing)
-            if process is None:
-                process = TIME_RANGE_INDICATOR.get(timeRangeIndicator)
-            if process is None:
-                process = STEP_TYPE_FOR_CONVERSION.get(stepTypeForConversion)
-            if process is None:
-                process = STEP_TYPE_FOR_CONVERSION.get(stepType)
-            if process is None:
-                process = PATCHES.get(md["param"])
-                if process is not None:
-                    LOG.error(f"Unknown process {stepTypeForConversion} for {md['param']}, using {process} instead")
-
-            if process is None:
-                raise ValueError(
-                    f"Unknown for {md['param']}:"
-                    f" {stepTypeForConversion=} ({STEP_TYPE_FOR_CONVERSION.get(stepTypeForConversion)}),"
-                    f" {typeOfStatisticalProcessing=} ({TYPE_OF_STATISTICAL_PROCESSING.get(typeOfStatisticalProcessing)}),"
-                    f" {timeRangeIndicator=} ({TIME_RANGE_INDICATOR.get(timeRangeIndicator)})"
-                )
-
-            # print(md["param"], "startStep", startStep, "endStep", endStep, "process", process, "typeOfStatisticalProcessing", typeOfStatisticalProcessing)
-            other[current_variable]["process"] = process
-            other[current_variable]["period"] = (startStep, endStep)
-
-        # The units as the source wrote them (the GRIB key, or the label the xarray source sets), unless missing
-        # or stale (e.g. computed forcings, or a filter that changed the units)
-        units = f.get("labels.units", default=None) or _raw_key(f, "units", "parameter")
-        pu = f.get("parameter.units", default=None)
-        if pu is not None and (units is None or pu != units):
-            units = str(pu)
+        units = md.get("parameter", {}).get("units")
         if current_variable in units_seen:
             if units_seen[current_variable] != units:
                 raise ValueError(
@@ -508,29 +226,27 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
             LOG.warning(f"Cannot establish units for variable '{current_variable}'.")
             QUIET.add(current_variable)
 
-        other[current_variable]["units"] = units
-
-        grib = {k: _raw_key(f, k, "parameter") for k in ("paramId", "shortName")}
-        if any(grib.values()) and not computed:
-            other[current_variable]["grib"] = grib
-
-        for k in md.copy().keys():
-            if k.startswith("_"):
-                md.pop(k)
-
-        if current_variable in mars:
-            mars[current_variable] = _merge(md, mars[current_variable])
+        # The mars request differs between cubelets of the same variable
+        # (e.g. ensemble members): merge differing values into sorted lists.
+        # Everything else is per-variable: the last cubelet wins, as before.
+        mars = md.pop("mars", None)
+        if current_variable in result:
+            previous = result[current_variable]
+            previous_mars = previous.pop("mars", None)
+            if mars and previous_mars:
+                mars = _merge(mars, previous_mars)
+            previous.update(md)
+            if mars or previous_mars:
+                previous["mars"] = mars or previous_mars
         else:
-            mars[current_variable] = md
+            if mars:
+                md["mars"] = mars
+            result[current_variable] = md
 
         seen_variables.add(current_variable)
 
-    result: dict[str, dict[str, Any]] = {}
-    for k, v in mars.items():
-        result[k] = dict(mars=v) if v else {}
-        result[k].update(other[k])
+    for k in result:
         result[k].update(_KNOWN_VARIABLES.get(k, {}))
-        # assert result[k], k
 
     assert seen_variables == variables_set, (seen_variables, variables_set)
     return result
@@ -567,11 +283,12 @@ def _data_request(data: Any) -> dict[str, Any]:
             if not field.get(collections="metadata.mars"):
                 continue
 
-            as_mars = _mars_request(field)
+            as_mars = retrieval_system("mars").collect(field)
             if not as_mars:
                 continue
 
-            param = as_mars["param"]
+            # A rename of ``param`` keeps the MARS param; the data request records the renamed one
+            param = field.get(RENAMED_PARAM_LABEL, default=None) or as_mars["param"]
             step = as_mars.get("step")
             levtype = as_mars.get("levtype", "sfc")
             levelist = as_mars.get("levelist", None)
@@ -628,7 +345,7 @@ class GriddedResult(Result):
             f"Expected group_of_dates to be a GroupOfDates or ForecastDates, got {type(self.group_of_dates)}: {self.group_of_dates}"
         )
 
-        self._origins = []
+        self._origins = None
         # Used to check if units are consistent across fields for the same variable
         self._past_units = {}
 
@@ -639,8 +356,57 @@ class GriddedResult(Result):
 
     @property
     def origins(self) -> dict[str, Any]:
-        """Return a dictionary with the parameters needed to retrieve the data origins."""
+        """Return a dictionary with the origin (source and filters) of each variable."""
+        if self._origins is None:
+            self._origins = self._collect_origins()
         return {"version": 1, "origins": self._origins}
+
+    def _collect_origins(self) -> list[dict[str, Any]]:
+        """Group the variables by origin, from the fields' labels.
+
+        Each field carries its origin in the ``labels.anemoi_origin`` label
+        (attached by the source and filter actions) and its variable name in
+        ``labels.name`` (attached by the naming scheme).
+
+        For trajectories this iterates the fields of every ``(basetime,
+        step)`` pair of the group. A variable's fields all share the same
+        origin object regardless of the trajectory point they belong to
+        (the actions tag every retrieval with the same ``Source``/``Pipe``
+        instance), so the grouping below naturally collapses a whole
+        trajectory dataset to one origin entry per variable — identical in
+        shape to the plain gridded case.
+
+        Origins are first grouped per ensemble member; a variable whose
+        members come from different origins is not supported (asserted
+        below).
+        """
+        origins_per_number: DefaultDict[Any, DefaultDict[Any, set]] = defaultdict(lambda: defaultdict(set))
+
+        for fs in self.datasource:
+            o = fs.get("labels.anemoi_origin", default=None)
+            if o is None:
+                raise ValueError(f"Field {fs} carries no origin (labels.anemoi_origin)")
+            name = fs.name
+            number = fs.number
+
+            assert name not in origins_per_number[number][o], name
+            origins_per_number[number][o].add(name)
+
+        origins_per_variables: DefaultDict[Any, DefaultDict[Any, set]] = defaultdict(lambda: defaultdict(set))
+        for number, origins in origins_per_number.items():
+            for origin, names in origins.items():
+                for name in names:
+                    origins_per_variables[name][origin].add(number)
+
+        origins = defaultdict(set)
+
+        # Check if all members of a variable have the same origins
+        for name, origin_number in origins_per_variables.items():
+            # For now we do not support variables with members from different origins
+            assert len(origin_number) == 1, origin_number
+            origins[list(origin_number.keys())[0]].add(name)
+
+        return [{"origin": k.as_dict(), "variables": sorted(v)} for k, v in origins.items()]
 
     def get_cube(self) -> Any:
         """Retrieve the data cube for the result.
@@ -653,16 +419,20 @@ class GriddedResult(Result):
 
         ds: Any = self.datasource
 
-        self.remapping: Any = self.context.remapping
         self.order_by: Any = self.context.order_by
+        # Composite synthetic keys (e.g. the trajectories layout's
+        # ``traj_point``) still need an earthkit remapping; field naming
+        # itself is carried by the ``labels.name`` label.
+        # earthkit-data only applies ``patch`` (e.g. ensemble members as ints, so that member 10
+        # sorts after 2) alongside a non-empty remapping: use an identity one when none is configured.
+        self.remapping: Any = getattr(self.context, "remapping", None) or {"labels.name": "{labels.name}"}
         self.start: float = time.time()
-        LOG.info("Sorting dataset %s %s", self.order_by, self.remapping)
+        LOG.info("Sorting dataset %s", self.order_by)
         assert self.order_by, self.order_by
 
         self.patches: dict[str, Any] = {"ensemble.member": _ensemble_member}
 
         try:
-            ds = _with_name_levels(ds)
             cube: Any = ds.to_cube(
                 self.order_by,
                 remapping=self.remapping,
@@ -700,7 +470,7 @@ class GriddedResult(Result):
         args : Any
             Additional arguments.
         remapping : Any
-            The remapping configuration.
+            The remapping for composite synthetic keys (e.g. ``traj_point``).
         patches : Any
             The patches configuration.
         """
@@ -946,8 +716,6 @@ class GriddedResult(Result):
     @property
     def typed_variables(self) -> dict[str, Any]:
         """Retrieve the typed metadata for the variables."""
-        from anemoi.transform.variables import Variable
-
         return {k: Variable.from_dict(k, v) for k, v in self.variables_metadata.items()}
 
     @property

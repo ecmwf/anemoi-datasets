@@ -8,6 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 import numpy as np
+from anemoi.transform import FieldList
 
 from . import source_registry
 from .legacy import LegacySource
@@ -17,7 +18,6 @@ from .legacy import LegacySource
 class AnemoiDatasetSource(LegacySource):
     @staticmethod
     def _execute(context, dates, params=None, **kwargs):
-        import earthkit.data as ekd
 
         from anemoi.datasets import open_dataset
 
@@ -64,4 +64,4 @@ class AnemoiDatasetSource(LegacySource):
                         field["ensemble"] = {"member": k + 1}
                     results.append(field)
 
-        return ekd.from_source("list-of-dicts", results).to_fieldlist()
+        return FieldList.from_dicts(results)

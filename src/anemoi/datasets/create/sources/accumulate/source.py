@@ -14,11 +14,8 @@ import logging
 import warnings
 from typing import Any
 
-import earthkit.data
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform import FieldList
 from anemoi.utils.dates import frequency_to_timedelta
-from earthkit.data.core.temporary import temp_file
-from earthkit.data.encoders.grib import GribEncoder as _GribEncoder
 
 from anemoi.datasets.create.arguments import ForecastDates
 from anemoi.datasets.create.arguments import ForecastIntervals
@@ -33,61 +30,7 @@ from .covering import ForecastCovering
 from .covering import covering_factory
 from .field_to_interval import FieldToInterval
 
-
-class _GribOutputCompat:
-    """Compatibility shim replacing removed earthkit.data.readers.grib.output.new_grib_output."""
-
-    def __init__(self, path):
-        self._file = open(path, "wb")
-        self.templates = []
-
-    def write(self, values, check_nans=True, metadata=None, template=None, missing_value=9999, **kwargs):
-        if metadata is None:
-            metadata = {}
-        metadata = {**metadata, **kwargs}
-        # Encode from the source GRIB message, also after set() (flavour, grid_definition) masked it:
-        # a grid given as latitudes/longitudes cannot be encoded, and the flavoured keys are restored on read.
-        grib = template._get_grib()
-        self.templates.append(template)
-        _GribEncoder().encode(
-            values=values,
-            template=template if grib is None else grib,
-            check_nans=check_nans,
-            metadata=metadata,
-            missing_value=missing_value,
-        ).to_file(self._file)
-
-    def close(self):
-        self._file.close()
-
-
-def _new_grib_output(path):
-    return _GribOutputCompat(path)
-
-
-def _was_set(field) -> bool:
-    """Whether the components of a GRIB field were changed with set() (e.g. by a flavour or a grid_definition)."""
-    return field._get_grib() is not None and field._get_grib(strict=True) is None
-
-
-def _restore_components(field, template):
-    """Give an accumulated field the components of its source field that its GRIB message does not hold."""
-    if not _was_set(template):
-        return field
-    return field.set(
-        **{name: getattr(template, name) for name in ("parameter", "geography", "vertical", "ensemble", "labels")}
-    )
-
-
 LOG = logging.getLogger(__name__)
-
-# TODO:
-# for od-oper: need to do this adjustment, should be in mars source itself?
-# Modifies the request stream based on the time (so, not here).
-# if request["time"] in (6, 18, 600, 1800):
-#    request["stream"] = "scda"
-# else:
-#    request["stream"] = "oper"
 
 
 def patch_groupby_keys(group_by: dict | None = None):
@@ -179,7 +122,7 @@ class AccumulateSource(Source):
         field_interval = self._field_to_interval(field)
         return values, key, field_interval, log
 
-    def _finalise(self, accumulators, output, tmp):
+    def _finalise(self, accumulators, fields):
         """Clean empty accumulators, validate completeness, and return the dataset."""
         # some accumulators may be empty, remove them
         # this can happen when the source provides fields that not exactly the one requested (scda/oper)
@@ -197,11 +140,7 @@ class AccumulateSource(Source):
         if not accumulators:
             raise ValueError("No accumulators were created, cannot produce accumulated datasource")
 
-        output.close()
-        ds = earthkit.data.from_source("file", tmp.path).to_fieldlist()
-        if any(_was_set(t) for t in output.templates):
-            ds = new_fieldlist_from_list([_restore_components(f, t) for f, t in zip(ds, output.templates)])
-        ds._keep_file = tmp  # prevent deletion of temp file until ds is deleted
+        ds = FieldList.from_fields(fields)
 
         LOG.debug(f"Created {len(ds)} accumulated fields:")
         for f in ds:
@@ -226,13 +165,9 @@ class AccumulateSource(Source):
         Returns
         -------
         tuple
-            ``(accumulators, output, tmp)``.
+            ``(accumulators, fields)``.
         """
-        # need a temporary file to store the accumulated fields for now, because earthkit-data
-        # does not completely support in-memory fieldlists yet (metadata consistency is not fully ensured)
-        tmp = temp_file()
-        output = _new_grib_output(tmp.path)
-
+        fields = []
         accumulators = {}
         logs = Logs(
             accumulators=accumulators,
@@ -275,12 +210,12 @@ class AccumulateSource(Source):
                     logs[-1][4].append(acc.__repr__(verbose=True))
 
                     if acc.is_complete():
-                        acc.write_to_output(output, template=field)
+                        fields.append(acc.as_field(template=field))
 
             if not field_used:
                 logs.raise_error("Field not used for any accumulation", field=field, field_interval=field_interval)
 
-        return accumulators, output, tmp
+        return accumulators, fields
 
     # ── dispatch branches ────────────────────────────────────────────
 
@@ -310,7 +245,7 @@ class AccumulateSource(Source):
         intervals = Intervals(dates, [i for d in dates for i in coverages[(d, None)]])
         targets = [(d, None) for d in dates]
 
-        accumulators, output, tmp = self._accumulate_fields(source_object, intervals, targets, coverages)
+        accumulators, fields = self._accumulate_fields(source_object, intervals, targets, coverages)
 
         # Final checks
         for date in dates:
@@ -324,7 +259,7 @@ class AccumulateSource(Source):
                         LOG.error(f"  Accumulator for key {k}")
                 raise ValueError(f"Date {date} has {count} accumulators, expected {len(accumulators) // len(dates)}")
 
-        return self._finalise(accumulators, output, tmp)
+        return self._finalise(accumulators, fields)
 
     def execute_forecast_dates(self, dates: ForecastDates) -> Any:
         """Handle forecast (trajectory) accumulations."""
@@ -353,6 +288,6 @@ class AccumulateSource(Source):
         )
         targets = [(vt, bt) for vt, bt in dates.items]
 
-        accumulators, output, tmp = self._accumulate_fields(source_object, forecast_intervals, targets, coverages)
+        accumulators, fields = self._accumulate_fields(source_object, forecast_intervals, targets, coverages)
 
-        return self._finalise(accumulators, output, tmp)
+        return self._finalise(accumulators, fields)
