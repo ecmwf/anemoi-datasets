@@ -12,8 +12,9 @@ import logging
 from typing import TYPE_CHECKING
 from typing import Any
 
-import earthkit.data as ekd
-from earthkit.data.readers.xarray.fieldlist import XArrayFieldList
+from anemoi.transform import FieldList
+from anemoi.transform.fields import XArrayFieldList
+from anemoi.transform.fields import metadata_key
 
 from anemoi.datasets.create.sources.patterns import iterate_patterns
 from anemoi.datasets.create.types import DateList
@@ -28,6 +29,12 @@ XarrayFieldList = XArrayFieldList
 __all__ = ["load_many", "load_one", "XArrayFieldList", "XarrayFieldList"]
 
 LOG = logging.getLogger(__name__)
+
+
+# Legacy recipe keys that are field keys (translated by ``metadata_key``), as
+# opposed to other xarray dimensions (e.g. ``number``) that are not exposed as
+# field keys and must be selected on the xarray dataset itself.
+_LEGACY_SEL_KEYS = frozenset({"valid_datetime", "param", "shortName", "level", "levelist", "levtype"})
 
 
 def _patch_height_level_coordinate() -> None:
@@ -53,21 +60,6 @@ def _patch_height_level_coordinate() -> None:
     guesser._height_standard_name_patched = True
 
 
-# Mapping from legacy earthkit 0.x sel keys to earthkit 1.0 component paths.
-# Used to translate recipe kwargs into component-path keys for sel().
-# Unlike grib.py which passes remapping= to sel(), xarray sources convert
-# kwargs directly to component-path keys.  This avoids a strict int/float
-# comparison issue in earthkit's remapping-based sel — xarray fields expose
-# levels as float64 while recipes typically specify integer values.
-_SEL_KEY_MAP = {
-    "valid_datetime": "time.valid_datetime",
-    "param": "parameter.variable",
-    "shortName": "parameter.variable",
-    "level": "vertical.level",
-    "levelist": "vertical.level",
-    "levtype": "metadata.levtype",
-}
-
 if TYPE_CHECKING:
     pass
 
@@ -82,7 +74,7 @@ def load_one(
     flavour: str | None = None,
     patch: Any | None = None,
     **kwargs: Any,
-) -> ekd.FieldList:
+) -> FieldList:
     """Loads a single dataset.
 
     Parameters
@@ -106,7 +98,7 @@ def load_one(
 
     Returns
     -------
-    ekd.FieldList
+    FieldList
         The loaded dataset.
     """
 
@@ -160,7 +152,7 @@ def load_one(
             except (KeyError, ValueError):
                 # Coordinate not in dataset — defer to FieldList sel
                 remaining_kwargs[k] = v
-        elif k not in _SEL_KEY_MAP and k in data.indexes:
+        elif k not in _LEGACY_SEL_KEYS and k in data.indexes:
             # Other dimensions (e.g. number) are not exposed as field keys, so select them here
             try:
                 data = data.sel({k: v if isinstance(v, (list, tuple)) else [v]})
@@ -183,26 +175,39 @@ def load_one(
     fs = XArrayFieldList.from_xarray(data, flavour=flavour, patch=patch)
 
     # Translate any remaining kwargs to component-path keys for sel().
+    # Unlike grib.py which passes remapping= to sel(), xarray sources convert
+    # kwargs directly to component-path keys.  This avoids a strict int/float
+    # comparison issue in earthkit's remapping-based sel — xarray fields expose
+    # levels as float64 while recipes typically specify integer values.
+    # ``levtype`` deliberately targets the raw ``metadata.levtype`` (recipes
+    # use MARS values such as "sfc"/"pl", which ``vertical.level_type`` would
+    # not match).
     sel_kwargs: dict[str, Any] = {}
     for k, v in remaining_kwargs.items():
-        sel_kwargs[_SEL_KEY_MAP.get(k, k if "." in k else f"metadata.{k}")] = v
+        if ":" in k:
+            sel_kwargs[f"metadata.{k}"] = v
+        elif k == "levtype":
+            sel_kwargs["metadata.levtype"] = v
+        else:
+            # keys outside the legacy names are read from the metadata namespace
+            sel_kwargs[metadata_key(k, default=f"metadata.{k}")] = v
 
     if len(dates) == 0:
         if sel_kwargs:
-            result = fs.sel(**sel_kwargs)
+            result = FieldList(fs.sel(**sel_kwargs))
         else:
-            result = fs
+            result = FieldList(fs)
     else:
         if sel_kwargs:
-            result = ekd.concat(*[fs.sel(**{"time.valid_datetime": date, **sel_kwargs}) for date in dates])
+            result = FieldList.concat(*[fs.sel(**{"time.valid_datetime": date, **sel_kwargs}) for date in dates])
         else:
-            result = ekd.concat(*[fs.sel(**{"time.valid_datetime": date}) for date in dates])
+            result = FieldList.concat(*[fs.sel(**{"time.valid_datetime": date}) for date in dates])
 
     # earthkit-data 1.x turns the units attribute into a pint unit (``K`` becomes ``kelvin``), so keep the
     # source's own spelling on the fields as a label; the dataset metadata records units as the source wrote them
     units = {name: var.attrs["units"] for name, var in data.data_vars.items() if "units" in var.attrs}
     if units:
-        result = ekd.create_fieldlist(
+        result = FieldList.from_fields(
             [
                 (
                     f.set(**{"labels.units": units[name]})
@@ -229,7 +234,7 @@ def load_one(
     return result
 
 
-def load_many(emoji: str, context: Any, dates: list[datetime.datetime], pattern: str, **kwargs: Any) -> ekd.FieldList:
+def load_many(emoji: str, context: Any, dates: list[datetime.datetime], pattern: str, **kwargs: Any) -> FieldList:
     """Loads multiple datasets.
 
     Parameters
@@ -247,7 +252,7 @@ def load_many(emoji: str, context: Any, dates: list[datetime.datetime], pattern:
 
     Returns
     -------
-    ekd.FieldList
+    FieldList
         The loaded datasets.
     """
     result = []
@@ -255,7 +260,7 @@ def load_many(emoji: str, context: Any, dates: list[datetime.datetime], pattern:
     for path, dates in iterate_patterns(pattern, dates, **kwargs):
         result.append(load_one(emoji, context, dates, path, **kwargs))
 
-    return ekd.concat(*result) if result else ekd.create_fieldlist()
+    return FieldList.concat(*result) if result else FieldList()
 
 
 class XarraySourceBase(Source):
@@ -294,7 +299,7 @@ class XarraySourceBase(Source):
         self.args = args
         self.kwargs = kwargs
 
-    def execute_valid_dates(self, dates: DateList) -> ekd.FieldList:
+    def execute_valid_dates(self, dates: DateList) -> FieldList:
         """Execute the data loading process for the given dates.
 
         Parameters
@@ -304,7 +309,7 @@ class XarraySourceBase(Source):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The loaded data fields.
         """
 
@@ -334,7 +339,7 @@ class LegacyXarraySource(LegacySource):
     name = "xarray"
 
     @staticmethod
-    def _execute(context: Any, dates: list[str], url: str, *args: Any, **kwargs: Any) -> ekd.FieldList:
+    def _execute(context: Any, dates: list[str], url: str, *args: Any, **kwargs: Any) -> FieldList:
         """Execute the loading of datasets.
 
         Parameters
@@ -352,7 +357,7 @@ class LegacyXarraySource(LegacySource):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The loaded datasets.
         """
         return load_many("🌐", context, dates, url, *args, **kwargs)
