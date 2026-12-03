@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
+## [0.6.0](https://github.com/ecmwf/anemoi-datasets/compare/0.5.52...0.6.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* anemoi-datasets now requires earthkit-data 1.x. Datasets built with it differ from those built on `main` only in:
+    - the stored `order_by` and `remapping` attributes, which use earthkit
+    1.0 component names (`time.valid_datetime`, `ensemble.member`,
+    `{parameter.variable}_{labels.anemoi_levelist}`);
+    - `units`, recorded where `main` recorded none, e.g. a GRIB message
+    whose units only earthkit 1.0 decodes. Known remaining differences:
+    fields from the `anemoi-dataset` source and xarray variables without a
+    `units` attribute get `dimensionless`, `rescale` keeps the source units,
+    and renamed forcings carry their template's `mars` and `grib` keys.
+
+### Features
+
+* Update to earthkit 1.0 API ([#825](https://github.com/ecmwf/anemoi-datasets/issues/825)) ([8bc6d19](https://github.com/ecmwf/anemoi-datasets/commit/8bc6d194ca85e25ebf8ff32a9409374108c62af6))
+
+
+### Bug Fixes
+
+* **compare:** Tolerate platform rounding in grid coordinates ([#866](https://github.com/ecmwf/anemoi-datasets/issues/866)) ([cecafa4](https://github.com/ecmwf/anemoi-datasets/commit/cecafa4105f483f79ad754fd7ed5759c8e6cbe13))
+
 ## [0.5.52](https://github.com/ecmwf/anemoi-datasets/compare/0.5.51...0.5.52) (2026-11-30)
 
 
