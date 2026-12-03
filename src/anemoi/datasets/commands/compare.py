@@ -31,6 +31,9 @@ LOG = logging.getLogger(__name__)
 
 MAX_MEMORY_PER_WORKER = 2 * 1024 * 1024 * 1024  # 2 GB per CPU core
 
+COORDINATES = ("latitudes", "longitudes")
+COORDINATES_ATOL = 1e-9
+
 
 class _Error:
     fatal = True
@@ -187,6 +190,18 @@ def _compare_arrays(errors, a: zarr.Array, b: zarr.Array, path: str, tolerance=1
         return True
 
 
+def _compare_coordinates(errors, a: zarr.Array, b: zarr.Array, path: str) -> None:
+    """Compare two coordinate arrays, allowing for platform-dependent rounding."""
+    a = a[:]
+    b = b[:]
+
+    if np.allclose(a, b, rtol=0, atol=COORDINATES_ATOL, equal_nan=True):
+        return
+
+    close = "close" if np.allclose(a, b, equal_nan=True) else "different"
+    errors.error(f"🧮 {path}: arrays are {close} {a}, {b} {a - b}")
+
+
 def _compare_zarrs(errors, reference, actual, data, *path) -> None:
     """Compare two datasets."""
 
@@ -261,7 +276,9 @@ def _compare_zarrs(errors, reference, actual, data, *path) -> None:
         # order (e.g. accumulated fields).
         is_data = key == "data"
 
-        if "stdev" in key:
+        if key in COORDINATES:
+            _compare_coordinates(errors, a, b, f"{'.'.join(path)}.{key}")
+        elif "stdev" in key:
             # extend tolerance for standard deviation comparisons
             _compare_arrays(errors, a, b, f"{'.'.join(path)}.{key}", tolerance=1e-5, close_ok=is_statistic)
         else:
