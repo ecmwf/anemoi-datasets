@@ -64,6 +64,7 @@ jobs:
     outputs:
       run: ${{ steps.gate.outputs.run }}
       depth: ${{ steps.gate.outputs.depth }}
+      quarantined: ${{ steps.gate.outputs.quarantined }}
     steps:
       - name: Check the downstream-CI label
         id: gate
@@ -82,7 +83,7 @@ jobs:
       - id: mint
         uses: ecmwf/ci-infrastructure/actions/mint-token@main
         with:
-          client-id: ${{ secrets.CI_READER_APP_CLIENT_ID }}
+          client-id: ${{ vars.CI_READER_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_READER_APP_PRIVATE_KEY }}
           repositories: "*"
           permissions: contents:read actions:read
@@ -117,7 +118,7 @@ jobs:
       - id: mint
         uses: ecmwf/ci-infrastructure/actions/mint-token@main
         with:
-          client-id: ${{ secrets.CI_READER_APP_CLIENT_ID }}
+          client-id: ${{ vars.CI_READER_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_READER_APP_PRIVATE_KEY }}
           repositories: anemoi-core,anemoi-datasets,anemoi-inference,anemoi-transform,anemoi-utils
           permissions: contents:read actions:read
@@ -222,7 +223,7 @@ jobs:
         with:
           dispatch-plans: ${{ needs.resolve.outputs.dispatch-plans }}
           repositories: anemoi-core,anemoi-datasets,anemoi-inference,anemoi-transform,anemoi-utils
-          client-id: ${{ secrets.CI_DISPATCHER_APP_CLIENT_ID }}
+          client-id: ${{ vars.CI_DISPATCHER_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.CI_DISPATCHER_APP_PRIVATE_KEY }}
     if: ${{ needs['label-gate'].outputs.run == 'true' }}
 
@@ -265,8 +266,11 @@ jobs:
   anemoi_core:
     name: anemoi-core
     needs: [ci-approval, context, label-gate, validate, resolve, rebuild-producers]
-    if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 1) }}
+    if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 1) && !contains(needs['label-gate'].outputs.quarantined, ',anemoi-core,') }}
     uses: ecmwf/anemoi-core/.github/workflows/cross-repo-trigger.yml@main
+    permissions:
+      actions: read
+      contents: read
     with:
       from-repo: ${{ github.repository }}
       from-sha: ${{ needs.context.outputs.head-sha }}
@@ -281,8 +285,11 @@ jobs:
   anemoi_inference:
     name: anemoi-inference
     needs: [ci-approval, context, label-gate, validate, resolve, rebuild-producers]
-    if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 1) }}
+    if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 1) && !contains(needs['label-gate'].outputs.quarantined, ',anemoi-inference,') }}
     uses: ecmwf/anemoi-inference/.github/workflows/cross-repo-trigger.yml@main
+    permissions:
+      actions: read
+      contents: read
     with:
       from-repo: ${{ github.repository }}
       from-sha: ${{ needs.context.outputs.head-sha }}
