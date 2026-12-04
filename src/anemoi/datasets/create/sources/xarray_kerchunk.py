@@ -8,16 +8,14 @@
 # nor does it submit to any jurisdiction.
 
 import json as json_mod
-import logging
-from pathlib import Path
 from typing import IO
 from typing import Any
 from typing import cast
 
+import fsspec
+
 from . import source_registry
 from .xarray import XarraySourceBase
-
-LOG = logging.getLogger(__name__)
 
 
 @source_registry.register("xarray_kerchunk")
@@ -42,14 +40,15 @@ class XarrayKerchunkSource(XarraySourceBase):
         context : Any
             Context for the data source.
         json : str | dict
-            Kerchunk references as one of: a JSON string, a local JSON file path, a remote JSON file path, or a
-            dictionary of Kerchunk references.
+            Kerchunk JSON references as either a dictionary or path/URI to a file containing a JSON object.
         *args
             Additional positional arguments.
         json_options : dict[str, Any] | None, default = None
-            Storage options passed to `fsspec.open` for opening a remote references JSON file.
+            Keyword arguments (besides `urlpath`) passed to `fsspec.open` for opening the references file, if any.
         storage_options : dict[str, Any] | None, default = None
-            Storage options passed to `xarray.open_zarr` for loading remote data from references.
+            Storage options (besides `fo`) for loading referenced data. Passed to `xarray.open_dataset` under
+            `backend_kwargs.storage_options` with `engine="zarr"`, equivalent to the `storage_options` parameter of
+            `xarray.open_zarr`.
         **kwargs
             Additional keyword arguments.
 
@@ -59,29 +58,13 @@ class XarrayKerchunkSource(XarraySourceBase):
         self.path_or_url = "reference://"
 
         if isinstance(json, str):
-            if json.lstrip().startswith("{"):  # "looks like" JSON-formatted string of references
-                LOG.info("Using references JSON string.")
-                json = json_mod.loads(json)
+            options = json_options or {}
+            options["urlpath"] = json  # ensure urlpath not pre-set in json_options
+            with fsspec.open(**options) as f:
+                json = json_mod.load(cast("IO[bytes]", f))
 
-            elif (local_json := Path(json).resolve()).exists():
-                LOG.info("Using local references JSON file: %s", local_json)
-                with local_json.open() as f:
-                    json = json_mod.load(f)
-
-            else:
-                import fsspec  # type: ignore[import-untyped]
-
-                LOG.info("Using remote references JSON file: %s", json)
-                options = dict(json_options or {})
-                options["urlpath"] = json  # ensure urlpath arg not pre-set in json_options
-                with fsspec.open(**options) as f:
-                    json = json_mod.load(cast("IO[bytes]", f))
-
-        elif isinstance(json, dict):
-            LOG.info("Using references JSON dictionary.")
-
-        else:
-            msg = f"'json' must be a JSON string, file path, or dictionary, got {type(json)}."
+        if not isinstance(json, dict):
+            msg = f"Loaded references must be a dict, got {type(json).__name__}."
             raise TypeError(msg)
 
         self.options = {

@@ -1050,7 +1050,7 @@ def test_eccs_fstd(get_test_data: callable) -> None:
 @pytest.mark.slow
 @skip_if_offline
 @skip_missing_packages("kerchunk", "s3fs")
-@pytest.mark.parametrize("input_kind", ["path", "string", "dict", "url"])
+@pytest.mark.parametrize("input_kind", ["path", "dict", "url"])
 def test_kerchunk(get_test_data: Callable[[str, bool], str], input_kind: str) -> None:
     """Test for Kerchunk JSON files with different input kinds."""
     storage_opts = {"remote_protocol": "s3", "remote_options": {"anon": True}}
@@ -1065,8 +1065,6 @@ def test_kerchunk(get_test_data: Callable[[str, bool], str], input_kind: str) ->
 
     if input_kind in ["path", "url"]:
         json_arg = data_path
-    elif input_kind == "string":
-        json_arg = Path(data_path).read_text()
     else:
         with Path(data_path).open() as f:
             json_arg = json.load(f)

@@ -3,30 +3,28 @@
 #################
 
 This source is for building datasets from virtualised data in the form of
-`Kerchunk`_ references.
+`Kerchunk`_ JSON references.
 
-Input references are supported as JSON strings, local and remote JSON file
-paths, and dictionaries.
-For remote file paths requiring configuration (e.g. authentication) to
-open, use the ``json_options`` field to pass relevant options to
-`fsspec.open`_.
-For loading remote data from references, use the ``storage_options`` field
-to pass relevant options to `xarray.open_dataset`_'s ``backend_kwargs``
-parameter.
+Input references are supported as file paths/URIs or dictionaries. For
+files requiring configuration to open (e.g. authentication, encoding,
+compression), use the ``json_options`` field to pass relevant settings to
+`fsspec.open`_. For loading referenced data, use the ``storage_options``
+field to pass relevant settings to `xarray.open_dataset`_ which, with
+``engine="zarr"``, is equivalent to the ``storage_options`` parameter of
+``xarray.open_zarr``.
 
 The below example recipe demonstrates building a dataset from a Kerchunk
 references JSON file stored in a private Azure Blob Storage container.
-Here, the JSON file and internally referenced data are stored in the same
-container requiring the same storage options.
-This recipe makes use of YAML anchors to avoid repetition of the same
-options in both fields.
+Here, the file and internally referenced data are stored in the same
+container requiring the same storage options. This recipe makes use of
+YAML anchors to avoid repetition of the same options in both fields.
 
 .. literalinclude:: yaml/xarray-kerchunk.yaml
    :language: yaml
 
 .. warning::
    Secrets included in the recipe are stored in plain text in the output
-   dataset's metadata (.zattrs file).
+   dataset's .zattrs file.
    Prefer short-lived credentials (e.g. SAS tokens) and remove secrets
    yourself where necessary.
 
