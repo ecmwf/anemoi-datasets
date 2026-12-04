@@ -8,6 +8,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
+## [0.5.52](https://github.com/ecmwf/anemoi-datasets/compare/0.5.51...0.5.52) (2026-11-30)
+
+
+### Features
+
+* Read join members straight into the joined array ([#835](https://github.com/ecmwf/anemoi-datasets/issues/835)) ([4356872](https://github.com/ecmwf/anemoi-datasets/commit/4356872e5bfe687d8e03167db75634a92d2531be))
+
+## [0.5.51](https://github.com/ecmwf/anemoi-datasets/compare/0.5.50...0.5.51) (2026-11-25)
+
+
+### Bug Fixes
+
+* **windows:** Select several windows with a stepped slice, a list or … ([#841](https://github.com/ecmwf/anemoi-datasets/issues/841)) ([7ec0c1e](https://github.com/ecmwf/anemoi-datasets/commit/7ec0c1e94bfc877955102fa5b27fe3bb7ed25d35))
+
+## [0.5.50](https://github.com/ecmwf/anemoi-datasets/compare/0.5.49...0.5.50) (2026-11-05)
+
+
+### Features
+
+* **create:** Add output.compressor to choose the codec of the data array ([#817](https://github.com/ecmwf/anemoi-datasets/issues/817)) ([67310d6](https://github.com/ecmwf/anemoi-datasets/commit/67310d6fb291ea238caa0945747413d3ce61fe09))
+
+
+### Bug Fixes
+
+* **copy:** Make copy --nested work under zarr 3 and keep the data compressor ([#806](https://github.com/ecmwf/anemoi-datasets/issues/806)) ([28082e2](https://github.com/ecmwf/anemoi-datasets/commit/28082e2a5e7ef9ab1a44c98cd8c5a42229e67409))
+
+## [0.5.49](https://github.com/ecmwf/anemoi-datasets/compare/0.5.48...0.5.49) (2026-11-02)
+
+
+### Bug Fixes
+
+* Ensure zarr-python 3 compatibility of open_zarr and tests ([#802](https://github.com/ecmwf/anemoi-datasets/issues/802)) ([34a41fa](https://github.com/ecmwf/anemoi-datasets/commit/34a41fa6e5bd7667d68afaa027e12a7abe598ec9))
+
 ## [0.5.48](https://github.com/ecmwf/anemoi-datasets/compare/0.5.47...0.5.48) (2026-10-29)
 
 

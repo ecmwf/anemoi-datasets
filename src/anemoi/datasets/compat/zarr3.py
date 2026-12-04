@@ -9,7 +9,9 @@
 
 
 import numcodecs
+import numpy as np
 import zarr
+from zarr.core.buffer import default_buffer_prototype
 
 ZarrFileNotFoundError = FileNotFoundError
 
@@ -34,6 +36,18 @@ def HTTPStore(url: str) -> zarr.storage.FsspecStore:
 
 
 DebugStore = zarr.storage.LoggingStore
+
+DirectoryStore = zarr.storage.LocalStore
+
+ZipStore = zarr.storage.ZipStore
+
+
+def LRUStoreCache(store: zarr.abc.store.Store, max_size: int | None) -> zarr.storage.WrapperStore:
+    """Wrap a store in an in-memory cache of at most ``max_size`` bytes, evicting the least recently used keys."""
+    # zarr-python 3 replaced LRUStoreCache with CacheStore, which is still experimental
+    from zarr.experimental.cache_store import CacheStore
+
+    return CacheStore(store, cache_store=zarr.storage.MemoryStore(), max_size=max_size)
 
 
 def zarr_format_kwargs(zarr_format: int) -> dict:
@@ -89,3 +103,8 @@ def blosc_compressor(
 
     shuffle_names = {0: "noshuffle", 1: "shuffle", 2: "bitshuffle"}
     return BloscCodec(cname=cname, clevel=clevel, shuffle=shuffle_names[shuffle])
+
+
+def read_into(array: zarr.Array, selection: tuple, out: np.ndarray) -> None:
+    """Read a basic selection of a zarr array straight into ``out``, which may be a strided view."""
+    array.get_basic_selection(selection, out=default_buffer_prototype().nd_buffer.from_numpy_array(out))

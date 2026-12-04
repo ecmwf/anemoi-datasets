@@ -41,13 +41,13 @@ dynamic = [
   "version",
 ]
 dependencies = [
-  "anemoi-transform>=0.4",
+  # TODO: pin anemoi-transform prior to releasing the first version with earthkit 1.0 support
+  "anemoi-transform",
   "anemoi-utils[s3]>=0.5.12",
   "cfunits",
   "glom",
   "jsonschema",
   "lru-dict",
-  "numcodecs<0.16",           # Until we move to zarr3
   "numpy",
   "pint",
   "psutil",
@@ -58,7 +58,9 @@ dependencies = [
   "ruamel-yaml>=0.16",
   "semantic-version",
   "tqdm",
-  "zarr<=2.18.7",
+  # zarr 3 only from 3.4.1, which filters HTTP directory listings. That needs Python >= 3.12,
+  # so Python 3.11 gets zarr 2, and its test legs check zarr 2 compatibility implicitly.
+  "zarr>=2,!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4",
 ]
 optional-dependencies.all = [
   "anemoi-datasets[comparelam,create,remote,xarray]",
@@ -69,9 +71,8 @@ optional-dependencies.comparelam = [
 ]
 optional-dependencies.create = [
   "cachetools",
-  "earthkit-data[mars]>=0.14,<1",
-  "earthkit-geo>=0.3,<1",
-  "earthkit-meteo>=0.3,<1",
+  "earthkit-data[mars]>=1,<2",
+  "earthkit-geo>=1,<2",
   "eccodes>=2.39.1",
   "entrypoints",
   "fasteners",
@@ -106,7 +107,13 @@ optional-dependencies.xarray = [
   "planetary-computer",
   "pystac-client",
   "s3fs>=2023",
-  "xarray<2026.9",      # last version to support zarr2, TODO: remove when we support zarr3
+  "xarray; python_version>='3.12'",
+  "xarray<2026.9; python_version<'3.12'", # last version to support zarr 2, see zarr above
+]
+optional-dependencies.zarr2 = [
+  "numcodecs<0.16",
+  "xarray<2026.9",
+  "zarr<=2.18.7",
 ]
 urls.Changelog = "https://github.com/ecmwf/anemoi-datasets/CHANGELOG.md"
 urls.Documentation = "https://anemoi-datasets.readthedocs.io/"
@@ -124,8 +131,13 @@ package-data."anemoi.datasets.usage" = [
 [tool.setuptools_scm]
 version_file = "src/anemoi/datasets/_version.py"
 
-[tool.isort]
-profile = "black"
+[tool.ruff]
+line-length = 120
+extend-exclude = [ "docs/**/*_.py" ]
+lint.select = [ "E4", "E7", "E9", "F", "I" ]
+lint.isort.force-single-line = true
+lint.isort.known-first-party = [ "anemoi.datasets" ]
+lint.isort.known-third-party = [ "anemoi" ]
 
 [tool.mypy]
 exclude = [
@@ -136,7 +148,7 @@ strict = false
 [tool.pytest]
 ini_options.testpaths = "tests"
 ini_options.addopts = [
-  "--numprocesses=auto",
+  "--numprocesses=logical",
   "--maxprocesses=16",
   "--strict-config",
 ]
@@ -145,3 +157,11 @@ ini_options.addopts = [
 write = true
 exclude = "docs/**"
 style = "numpydoc"
+
+[tool.docsig]
+check-class = true
+check-dunders = true
+check-overridden = true
+check-protected = true
+ignore-no-params = true
+disable = [ "SIG101", "SIG102", "SIG305", "SIG306", "SIG502", "SIG505" ]

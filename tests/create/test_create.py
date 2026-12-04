@@ -52,13 +52,15 @@ for path in glob.glob(os.path.join(HERE, "*.yaml")):
 # Used by pipe.yaml
 @filter_registry.register("filter")
 class FilterForTesting(Filter):
-
     def __init__(self, **kwargs):
 
         self.kwargs = kwargs
 
+    _KEY_MAP = {"level": "vertical.level", "param": "parameter.variable"}
+
     def forward(self, data):
-        return data.sel(**self.kwargs)
+        kwargs = {self._KEY_MAP.get(k, k): v for k, v in self.kwargs.items()}
+        return data.sel(**kwargs)
 
 
 MARS_REQUESTS = os.path.join(HERE, "requests")

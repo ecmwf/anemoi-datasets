@@ -25,6 +25,7 @@ from anemoi.utils.humanize import seconds_to_human
 
 from anemoi.datasets.buffering import ReadAheadBuffer
 from anemoi.datasets.buffering import WriteBehindBuffer
+from anemoi.datasets.compat import get_zarr_format
 
 from ..creator import Creator
 from ..dataset import Dataset
@@ -36,7 +37,6 @@ LOG = logging.getLogger(__name__)
 
 
 class GriddedCreator(Creator):
-
     def _metadata_dates(self):
         """Return the datetime values used for statistics metadata.
 
@@ -125,7 +125,7 @@ class GriddedCreator(Creator):
 
         cube = result.get_cube()
         shape = cube.extended_user_shape
-        dates_in_data = cube.user_coords["valid_datetime"]
+        dates_in_data = cube.user_coords["time.valid_datetime"]
 
         # LOG.debug(f"Loading {shape=} in {self.data_array.shape=}")
 
@@ -457,6 +457,7 @@ class SimpleGriddedCreator(GriddedCreator):
             shape=shape,
             dimensions=("time", "variable", "ensemble", "cell"),
             fill_value=np.nan,
+            compressors=self.recipe.output.get_compressors(get_zarr_format(dataset.store)),
         )
 
         dataset.add_array(name="dates", data=np.array(all_dates, "<M8[s]"), dimensions=("time",))

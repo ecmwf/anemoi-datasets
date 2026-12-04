@@ -19,11 +19,14 @@ from anemoi.utils.dates import frequency_to_string
 from anemoi.utils.dates import frequency_to_timedelta
 
 from anemoi.datasets.buffering import ReadAheadBuffer
+from anemoi.datasets.compat import blosc_compressor
+from anemoi.datasets.compat import get_zarr_format
 from anemoi.datasets.create.recipe.dates import TrajectoryDates
 from anemoi.datasets.dates.groups import TrajectoryGroups
 
 from ..dataset import Dataset
 from ..gridded.creator import GriddedCreator
+from ..gridded.result import _ensemble_member
 from ..statistics import TrajectoryStatisticsCollector
 from .context import TrajectoryGriddedContext
 
@@ -31,7 +34,6 @@ LOG = logging.getLogger(__name__)
 
 
 class TrajectoryGriddedCreator(GriddedCreator):
-
     @cached_property
     def groups(self) -> TrajectoryGroups:
         """Return the date groups for the trajectories dataset.
@@ -156,6 +158,9 @@ class TrajectoryGriddedCreator(GriddedCreator):
             shape=shape,
             dimensions=("time", "variable", "ensemble", "step", "cell"),
             fill_value=np.nan,
+            compressors=blosc_compressor(
+                cname="lz4", clevel=5, shuffle=1, zarr_format=get_zarr_format(dataset.store)
+            ),  # explicit: see SimpleGriddedCreator
         )
 
         dataset.add_array(name="base_dates", data=np.array(base_dates, "<M8[s]"), dimensions=("time",))
@@ -223,9 +228,9 @@ class TrajectoryGriddedCreator(GriddedCreator):
         all_basetimes = dataset.base_dates  # numpy datetime64[s] – authoritative
         all_steps = dataset.steps  # numpy timedelta64  – authoritative
 
-        assert np.array_equal(
-            np.array(base_dates_from_provider, dtype="datetime64[s]"), all_basetimes
-        ), "provider.factorise() base_dates do not match dataset.base_dates"
+        assert np.array_equal(np.array(base_dates_from_provider, dtype="datetime64[s]"), all_basetimes), (
+            "provider.factorise() base_dates do not match dataset.base_dates"
+        )
         assert np.array_equal(steps_from_provider, all_steps), "provider.factorise() steps do not match dataset.steps"
 
         # Coverage guard (mirrors the gridded creator's ``check_shape``): the
@@ -254,7 +259,7 @@ class TrajectoryGriddedCreator(GriddedCreator):
         # Map GRIB member numbers to positions on the ensemble axis.  Member
         # numbering schemes vary (0-based with control, 1-based perturbed
         # members, ...), so the number cannot be used as an index directly.
-        numbers = cube.user_coords.get("number")
+        numbers = cube.user_coords.get("ensemble.member")
         number_to_index = None if numbers is None else {int(n): i for i, n in enumerate(numbers)}
 
         LOG.info(
@@ -282,9 +287,9 @@ class TrajectoryGriddedCreator(GriddedCreator):
         # cube axis guarantees each region is visited exactly once and
         # contiguously.
         data_array = dataset.data
-        assert (
-            data_array.chunks[0] == 1 and data_array.chunks[3] == 1
-        ), f"Trajectory streaming write requires base_dates/steps chunks == 1, got {data_array.chunks}"
+        assert data_array.chunks[0] == 1 and data_array.chunks[3] == 1, (
+            f"Trajectory streaming write requires base_dates/steps chunks == 1, got {data_array.chunks}"
+        )
         n_variables = len(variables)
         n_ensembles = data_array.shape[2]
         n_cells = data_array.shape[4]
@@ -302,33 +307,32 @@ class TrajectoryGriddedCreator(GriddedCreator):
             data = cubelet.to_numpy()
             field = cube[cubelet.coords]
 
-            # Recover basetime from field metadata
-            date_int = int(field.metadata("date"))  # YYYYMMDD
-            time_int = int(field.metadata("time") or 0)  # HHMM
-            basetime = datetime.datetime(
-                year=date_int // 10000,
-                month=(date_int // 100) % 100,
-                day=date_int % 100,
-                hour=time_int // 100,
-                minute=time_int % 100,
+            # Recover basetime from field component paths (works for raw GRIB and wrapped fields alike)
+            basetime = field.time.base_datetime()
+            step_td_raw = field.time.step()
+            # time.step() returns a datetime.timedelta in earthkit 1.0
+            step_td = (
+                step_td_raw
+                if isinstance(step_td_raw, datetime.timedelta)
+                else datetime.timedelta(hours=int(step_td_raw))
             )
-            step_td = datetime.timedelta(hours=int(field.metadata("step")))
 
             # Recover variable name via the build.variable_naming remapping
             # (param_level pattern), matching the names declared at init.
-            var_name = remapping(field.metadata)("param_level", default=None)
+            # Use field.get() so the remapping template {metadata.key} vars
+            # route correctly through earthkit 1.0's _get_single.
+            var_name = remapping(lambda k, default=None: field.get(k, default=default))("param_level", default=None)
             if var_name is None:
                 var_name = str(field.metadata("param"))
 
-            number = field.metadata("number", default=0) or 0
+            number = _ensemble_member(field.get("ensemble.member", default=None))
             if number_to_index is None:
                 ens_idx = 0
             else:
-                ens_idx = number_to_index.get(int(number))
+                ens_idx = number_to_index.get(number)
                 if ens_idx is None:
                     raise ValueError(
-                        f"Trajectories: member number {number} not in the cube's "
-                        f"'number' coordinate {list(numbers)}"
+                        f"Trajectories: member number {number} not in the cube's 'number' coordinate {list(numbers)}"
                     )
 
             date_idx = basetime_index_of(basetime)
