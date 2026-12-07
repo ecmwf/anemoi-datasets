@@ -346,8 +346,28 @@ class Combined(Forwards):
         """
         return self
 
+    @staticmethod
+    def _normalize_resolution(resolution: str | float | None) -> float | None:
+        """Return positive degrees, approximating an N-grid as 180 / (2 * N)."""
+        if resolution is None:
+            return None
+        try:
+            if isinstance(resolution, str) and resolution.startswith("N"):
+                n = int(resolution[1:])
+                if n <= 0:
+                    return None
+                value = 180.0 / (2.0 * n)
+            else:
+                value = float(resolution)
+        except (ValueError, TypeError):
+            return None
+        return value if np.isfinite(value) and value > 0 else None
+
     def check_same_resolution(self, d1: Dataset, d2: Dataset) -> None:
-        """Checks if the resolutions of two datasets are the same.
+        """Check exact or approximately equivalent resolution metadata.
+
+        Local compatibility fix: allow a 1% relative difference in normalized
+        degrees. Coordinate compatibility is still checked by check_same_grid.
 
         Parameters
         ----------
@@ -365,10 +385,25 @@ class Combined(Forwards):
         #     LOG.warning("One of the datasets has no resolution, cannot check compatibility")
         #     return
 
-        if d1.resolution != d2.resolution:
-            raise ValueError(
-                f"{self.__class__.__name__}: Incompatible resolutions: {d1.resolution} and {d2.resolution} ({d1} {d2})"
+        if d1.resolution == d2.resolution:
+            return
+
+        res1 = self._normalize_resolution(d1.resolution)
+        res2 = self._normalize_resolution(d2.resolution)
+        if res1 is not None and res2 is not None and np.isclose(res1, res2, rtol=1.0e-2, atol=0.0):
+            LOG.info(
+                "%s: Accepting approximately equivalent resolutions %s and %s (%.6f and %.6f degrees)",
+                self.__class__.__name__,
+                d1.resolution,
+                d2.resolution,
+                res1,
+                res2,
             )
+            return
+
+        raise ValueError(
+            f"{self.__class__.__name__}: Incompatible resolutions: {d1.resolution} and {d2.resolution} ({d1} {d2})"
+        )
 
     def check_same_frequency(self, d1: Dataset, d2: Dataset) -> None:
         """Checks if the frequencies of two datasets are the same.

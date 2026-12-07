@@ -23,6 +23,7 @@ import zarr
 from anemoi.utils.dates import frequency_to_string
 from anemoi.utils.dates import frequency_to_timedelta
 
+from anemoi.datasets import MissingDateError
 from anemoi.datasets import open_dataset
 from anemoi.datasets.misc.testing import FastGroup
 from anemoi.datasets.misc.testing import default_test_indexing
@@ -1526,6 +1527,111 @@ def test_rolling_average() -> None:
 
     diff = test.ds[0] - (initial.ds[0:5].sum(axis=0) / 5)
     assert np.abs(diff).max() < 1e-5
+
+
+@pytest.mark.parametrize("window", [(-3, 0), (0, 0), (-2, 2), (0, 3), (1, 1), (1, 4), (-4, -1)])
+@mockup_open_zarr
+def test_rolling_average_windows(window: tuple[int, int]) -> None:
+    raw = DatasetTester("test-2021-2021-6h-o96-abcd").ds
+    rolled = open_dataset(raw, rolling_average=(*window, "frequency"))
+    lo, hi = window
+    offset = max(0, -lo)
+    stop = len(raw) - max(0, hi)
+    expected_dates = raw.dates[offset:stop]
+    assert len(rolled) == len(expected_dates)
+    assert rolled.shape == (len(expected_dates), *raw.shape[1:])
+    np.testing.assert_array_equal(rolled.dates, expected_dates)
+
+    indices = [0, 2, len(rolled) - 1]
+    expected = np.array([np.nanmean(raw[i + offset + lo : i + offset + hi + 1], axis=0) for i in indices])
+    for i, value in zip(indices, expected):
+        np.testing.assert_allclose(rolled[i], value)
+        np.testing.assert_allclose(rolled[i, 1:3, :, :], value[1:3])
+    np.testing.assert_allclose(rolled[-1], expected[-1])
+    np.testing.assert_allclose(rolled[-1, 1:3], expected[-1, 1:3])
+    np.testing.assert_allclose(rolled[([0, 2, -1],)], expected)
+    np.testing.assert_allclose(rolled[0:3:2], expected[:2])
+    np.testing.assert_allclose(rolled[-1:-4:-2], np.array([rolled[-1], rolled[-3]]))
+    np.testing.assert_allclose(rolled[0, [0, 2]], expected[0, [0, 2]])
+    assert rolled[:0].shape == (0, *raw.shape[1:])
+    assert rolled[([],)].shape == (0, *raw.shape[1:])
+    for index in [len(rolled), -len(rolled) - 1]:
+        with pytest.raises(IndexError):
+            rolled[index]
+        with pytest.raises(IndexError):
+            rolled[index, :]
+
+
+@pytest.mark.parametrize("window", [(-3, 0), (-2, 2), (0, 3), (1, 1), (-4, -1)])
+@mockup_open_zarr
+def test_rolling_average_missing(window: tuple[int, int]) -> None:
+    raw = DatasetTester("test-2021-2021-6h-o96-abcd").ds
+    lo, hi = window
+    offset = max(0, -lo)
+    with patch.object(type(raw), "missing", property(lambda self: {0, 5, len(self) - 1})):
+        rolled = open_dataset(raw, rolling_average=(*window, "freq"))
+        expected = {
+            i for i in range(len(rolled)) if any(j in raw.missing for j in range(i + offset + lo, i + offset + hi + 1))
+        }
+        assert rolled.missing == expected
+        for i in sorted(expected):
+            for index in [i, (i, slice(None)), ([i],)]:
+                with pytest.raises(MissingDateError, match=str(rolled.dates[i])):
+                    rolled[index]
+        valid = next(i for i in range(len(rolled)) if i not in expected)
+        assert rolled[valid].shape == raw.shape[1:]
+
+
+@pytest.mark.parametrize("window", [(2, 1, "freq"), (-1, -2, "freq"), (True, 1, "freq")])
+@mockup_open_zarr
+def test_rolling_average_invalid_window(window: tuple) -> None:
+    raw = DatasetTester("test-2021-2021-6h-o96-abcd").ds
+    with pytest.raises(ValueError):
+        open_dataset(raw, rolling_average=window)
+
+
+@mockup_open_zarr
+def test_rolling_average_future_join() -> None:
+    raw = DatasetTester("test-2021-2021-6h-o96-abcd").ds
+    forcings = open_dataset(
+        dataset={"dataset": raw, "select": ["a"], "rolling_average": [0, 3, "frequency"]},
+        frequency="24h",
+    )
+    accumulations = open_dataset(
+        dataset={"dataset": raw, "select": ["b"], "rolling_average": [1, 1, "frequency"]},
+        frequency="24h",
+    )
+    joined = open_dataset(join=[forcings, accumulations], adjust="dates")
+    np.testing.assert_array_equal(joined.dates, forcings.dates)
+    assert len(joined) == 365
+    assert joined.dates[0] == np.datetime64("2021-01-01")
+    assert joined.dates[-1] == np.datetime64("2021-12-31")
+    np.testing.assert_allclose(joined[0, 0], np.nanmean(raw[:4, 0], axis=0))
+    np.testing.assert_allclose(joined[0, 1], raw[1, 1])
+    np.testing.assert_allclose(joined[-1, 0], np.nanmean(raw[-4:, 0], axis=0))
+    np.testing.assert_allclose(joined[-1, 1], raw[-3, 1])
+
+
+@mockup_open_zarr
+def test_rolling_average_short_input_and_nans() -> None:
+    raw = DatasetTester("test-2021-2021-6h-o96-abcd").ds
+    short = open_dataset(raw, start="2021-01-01", end="2021-01-01T06:00:00")
+    assert len(short) == 2
+    for window in [(0, 3), (3, 3), (-3, 0)]:
+        rolled = open_dataset(short, rolling_average=(*window, "frequency"))
+        assert len(rolled) == 0
+        assert len(rolled.dates) == 0
+        assert rolled[:].shape == (0, *raw.shape[1:])
+        with pytest.raises(IndexError):
+            rolled[0]
+
+    values = np.arange(np.prod(raw.shape), dtype=np.float64).reshape(raw.shape)
+    values[1] = np.nan
+    with patch.object(type(raw), "__getitem__", lambda self, index: values[index]):
+        rolled = open_dataset(raw, rolling_average=(0, 3, "frequency"))
+        expected = np.nanmean(values[:4], axis=0)
+        np.testing.assert_allclose(rolled[0], expected)
+        np.testing.assert_allclose(rolled[0, 1:3], expected[1:3])
 
 
 @mockup_open_zarr
