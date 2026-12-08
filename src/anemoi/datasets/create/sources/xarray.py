@@ -9,6 +9,7 @@
 
 import datetime
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -81,6 +82,7 @@ def load_one(
     options: dict[str, Any] | None = None,
     flavour: str | None = None,
     patch: Any | None = None,
+    opener: Callable[[Any, dict[str, Any]], Any] | None = None,
     **kwargs: Any,
 ) -> ekd.FieldList:
     """Loads a single dataset.
@@ -131,7 +133,10 @@ def load_one(
         data = dataset
     else:
         print(f"Opening dataset {dataset} with options {options}")
-        data = xr.open_dataset(dataset, **options)
+        if opener is None:
+            data = xr.open_dataset(dataset, **options)
+        else:
+            data = opener(dataset, options)
 
     # Pre-filter the xarray dataset before creating the FieldList.
     # XArrayFieldList.sel() doesn't scale well on large FieldLists
@@ -229,7 +234,15 @@ def load_one(
     return result
 
 
-def load_many(emoji: str, context: Any, dates: list[datetime.datetime], pattern: str, **kwargs: Any) -> ekd.FieldList:
+def load_many(
+    emoji: str,
+    context: Any,
+    dates: list[datetime.datetime],
+    pattern: str,
+    *,
+    opener: Callable[[Any, dict[str, Any]], Any] | None = None,
+    **kwargs: Any,
+) -> ekd.FieldList:
     """Loads multiple datasets.
 
     Parameters
@@ -253,7 +266,7 @@ def load_many(emoji: str, context: Any, dates: list[datetime.datetime], pattern:
     result = []
 
     for path, dates in iterate_patterns(pattern, dates, **kwargs):
-        result.append(load_one(emoji, context, dates, path, **kwargs))
+        result.append(load_one(emoji, context, dates, path, opener=opener, **kwargs))
 
     return ekd.concat(*result) if result else ekd.create_fieldlist()
 
@@ -319,8 +332,15 @@ class XarraySourceBase(Source):
             options=self.options,
             flavour=self.flavour,
             patch=self.patch,
+            opener=self.open_dataset,
             **self.kwargs,
         )
+
+    def open_dataset(self, dataset: Any, options: dict[str, Any]) -> Any:
+        """Open an xarray dataset; subclasses can supply a custom backing store."""
+        import xarray as xr
+
+        return xr.open_dataset(dataset, **options)
 
 
 class XarraySource(XarraySourceBase):
