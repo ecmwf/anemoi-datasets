@@ -39,20 +39,17 @@ def _run_one_group(recipe):
 
 
 def _skip_if_planetary_computer_unavailable(collection_id: str) -> None:
-    """Skip the test if the Planetary Computer collection cannot be opened and signed.
+    """Skip the test if the Planetary Computer collection cannot be fetched.
 
-    A general internet check is not enough: the STAC API or its SAS token
-    service can fail on their own (for example a 404 when signing an asset).
+    A general internet check is not enough: the STAC API can be unreachable or
+    fail on its own. This mirrors the source, which opens the catalogue without
+    signing and only signs the assets it reads.
     """
-    import planetary_computer
     import pystac_client
     import requests
 
     try:
-        catalog = pystac_client.Client.open(
-            "https://planetarycomputer.microsoft.com/api/stac/v1/",
-            modifier=planetary_computer.sign_inplace,
-        )
+        catalog = pystac_client.Client.open("https://planetarycomputer.microsoft.com/api/stac/v1/")
         catalog.get_collection(collection_id)
     except (pystac_client.exceptions.APIError, requests.exceptions.RequestException) as e:
         pytest.skip(f"Planetary Computer collection {collection_id!r} is not available: {e}")
