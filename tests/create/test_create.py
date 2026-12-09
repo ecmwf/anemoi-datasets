@@ -30,16 +30,6 @@ from .utils.mock_sources import LoadSource
 
 
 HERE = os.path.dirname(__file__)
-
-# The regrid reference was generated on a platform whose scipy cKDTree breaks
-# exact nearest-neighbour distance ties differently: 43 of the 10944 output
-# points are equidistant between two source points, so the output cannot match
-# bit-for-bit on every platform. Remove once the reference is regenerated
-# (the failure message prints the upload command).
-XFAIL_TESTS = {
-    "regrid": "nearest-neighbour tie-breaking is platform-dependent; reference needs regenerating",
-}
-
 # find_yamls
 NAMES = []
 # Recipes with tendency statistics, also built with one loader per group and the finalise
@@ -54,9 +44,6 @@ for path in glob.glob(os.path.join(HERE, "*.yaml")):
         if conf.get("slow_test", False):
             NAMES.append(pytest.param(name, marks=pytest.mark.slow))
             continue
-    if name in XFAIL_TESTS:
-        NAMES.append(pytest.param(name, marks=pytest.mark.xfail(reason=XFAIL_TESTS[name], strict=False)))
-        continue
     NAMES.append(name)
     if (conf.get("statistics") or {}).get("tendencies"):
         TENDENCY_NAMES.append(name)
