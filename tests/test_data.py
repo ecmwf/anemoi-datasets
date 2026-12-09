@@ -197,6 +197,10 @@ def create_zarr(
 
     root.attrs["data_request"] = {"grid": 1, "area": "g", "param_level": {}}
     root.attrs["variables_metadata"] = {v: {} for v in vars}
+    root.attrs["origins"] = {
+        "version": 1,
+        "origins": [{"variables": [v], "origin": {"type": "source", "name": "test", "param": v, "k": k}} for v in vars],
+    }
 
     if missing:
         missing_dates = []
