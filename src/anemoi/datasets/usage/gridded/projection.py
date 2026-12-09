@@ -141,8 +141,11 @@ def _combine_slices(length, *slices) -> slice:
     length : int
         The length of the axis the first slice applies to.
     *slices : slice
-        The slices to compose, outermost first (all with non-negative
-        bounds and positive steps).
+        The slices to compose, outermost first, all with explicit bounds
+        and a positive step. Bounds are absolute positions, never counted
+        from the end: a negative bound (e.g. after :meth:`Projection.offset`
+        shifts a ``join`` view into its second member) lies *before* the
+        axis, and only the positions that fall inside it are kept.
 
     Returns
     -------
@@ -154,7 +157,15 @@ def _combine_slices(length, *slices) -> slice:
     start, step, current_length = 0, 1, length
 
     for s in slices:
-        assert s.stop >= s.start and s.step > 0
+        assert s.stop >= s.start and s.step > 0, s
+        # Python reads negative bounds as counted from the end; here they
+        # are positions before the axis. Move the start to the first
+        # position >= 0 on the stride, and clamp the stop.
+        s_start = s.start
+        if s_start < 0:
+            s_start += -(s_start // s.step) * s.step
+        s = slice(s_start, max(s.stop, 0, s_start), s.step)
+
         new_start, new_stop, new_step = s.indices(current_length)
         new_length = len(range(new_start, new_stop, new_step))
         start = start + new_start * step
