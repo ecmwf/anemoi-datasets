@@ -528,7 +528,7 @@ class ProjectionStore(ProjectionBase):
         """
         result = {}
         for variable in self.variables():
-            origins = self.store.origins[variable]
+            origins = self.store.stored_origins[variable]
 
             pipe = []
             for transformation in self.transformations:

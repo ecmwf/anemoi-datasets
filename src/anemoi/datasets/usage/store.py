@@ -206,8 +206,13 @@ class ZarrStore(Dataset):
         self.data = self.store["data"]
 
     @cached_property
-    def origins(self):
-        """Return the origin of each variable, as stored in the dataset metadata."""
+    def stored_origins(self) -> dict:
+        """Return the origin of each variable, as stored in the dataset metadata.
+
+        These are the dataset-create-time origins. Not named ``origins``,
+        which would shadow :meth:`Dataset.origins` (the origins of a view,
+        including its usage-time operations).
+        """
         origins = self.store.attrs.get("origins")
 
         if origins is None:
