@@ -314,7 +314,19 @@ class Forwards(Dataset):
         ProjectionBase
             The resolved projection(s), with this wrapper appended to
             their traversal record.
+
+        Raises
+        ------
+        NotImplementedError
+            If this wrapper does not describe itself with an
+            ``origin_transformation`` method. Leaving it out would report
+            data altered by the wrapper as the stored data.
         """
+        if not hasattr(self, "origin_transformation"):
+            raise NotImplementedError(
+                f"Origin tracking (origins(), variables_origins(), components()) is not implemented"
+                f" for `{self.__class__.__name__}`"
+            )
         return self.forward.project(projection).add_transformation(self)
 
     def usage_factory_load(self, name: str) -> Any:
