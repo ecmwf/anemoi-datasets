@@ -263,10 +263,8 @@ def _run(
 
     load_source = _mock_sources(name, get_test_data)
 
-    with (
-        patch("earthkit.data.from_source", load_source),
-        patch("anemoi.datasets.create.sources.mars.retrieval.from_source", load_source),
-    ):
+    # FieldList.from_source (used by every source, including mars) calls earthkit.data.from_source
+    with patch("earthkit.data.from_source", load_source):
         from anemoi.datasets.create.creator import VERSION
 
         recipe = os.path.join(HERE, name + ".yaml")
