@@ -12,26 +12,22 @@ import datetime
 import logging
 from collections.abc import Sequence
 from functools import cached_property
-from typing import Any
-from typing import Union
+from typing import Any, Union
 
 import numpy as np
 from anemoi.utils.dates import frequency_to_timedelta
 from numpy.typing import NDArray
 
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import FullIndex
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.dataset import TupleIndex
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import Source
-from anemoi.datasets.usage.debug import debug_indexing
+from anemoi.datasets.usage.dataset import Dataset, FullIndex, Shape, TupleIndex
+from anemoi.datasets.usage.debug import Node, Source, debug_indexing
 from anemoi.datasets.usage.forwards import Forwards
-from anemoi.datasets.usage.gridded.indexing import apply_index_to_slices_changes
-from anemoi.datasets.usage.gridded.indexing import expand_list_indexing
-from anemoi.datasets.usage.gridded.indexing import index_to_slices
-from anemoi.datasets.usage.gridded.indexing import make_slice_or_index_from_list_or_tuple
-from anemoi.datasets.usage.gridded.indexing import update_tuple
+from anemoi.datasets.usage.gridded.indexing import (
+    apply_index_to_slices_changes,
+    expand_list_indexing,
+    index_to_slices,
+    make_slice_or_index_from_list_or_tuple,
+    update_tuple,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -180,12 +176,16 @@ class Subset(Forwards):
 
         if n < 0:
             n += len(self.indices)
+        if n < 0 or n >= len(self.indices):
+            raise IndexError(f"index {n} is out of range for subset of length {len(self.indices)}")
         n = self.indices[n]
         return self.dataset[n]
 
-    def get_aux(self, n: FullIndex) -> NDArray[Any]:
+    def get_aux(self, n: int) -> NDArray[Any]:
         if n < 0:
             n += len(self.indices)
+        if n < 0 or n >= len(self.indices):
+            raise IndexError(f"index {n} is out of range for subset of length {len(self.indices)}")
         n = self.indices[n]
         return self.dataset.get_aux(n)
 
@@ -307,6 +307,24 @@ class Subset(Forwards):
         )
         return self.dataset.origin((self.indices[index[0]], index[1], index[2], index[3]))
 
-    def project(self, projection):
+    def project(self, projection) -> Any:
+        """Map the projection through this date subset.
+
+        The subset keeps ``self.indices`` along the date axis (axis 0) of
+        the forward dataset; ``from_indices`` composes that mapping with
+        the projection's own date selection before recursing (possibly
+        splitting into several projections when the kept dates are not
+        one contiguous run).
+
+        Parameters
+        ----------
+        projection : ProjectionBase
+            The projection, in the subset's coordinates.
+
+        Returns
+        -------
+        ProjectionBase
+            The resolved projection(s).
+        """
         projection = projection.from_indices(axis=0, indices=self.indices)
         return self.dataset.project(projection)

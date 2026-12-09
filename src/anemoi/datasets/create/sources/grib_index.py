@@ -23,8 +23,7 @@ from anemoi.transform.grids import grid_registry
 from cachetools import LRUCache
 from earthkit.data import SimpleFieldList
 
-from anemoi.datasets.create.arguments import Intervals
-from anemoi.datasets.create.arguments import ValidDates
+from anemoi.datasets.create.arguments import Intervals, ValidDates
 from anemoi.datasets.create.flavour import RuleBasedFlavour
 
 from ..source import Source

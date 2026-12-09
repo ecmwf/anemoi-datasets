@@ -12,11 +12,9 @@ import logging
 
 import numpy as np
 from earthkit.data.utils.dates import to_datetime
-from pydantic import BaseModel
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from anemoi.datasets.usage.misc import as_first_date
-from anemoi.datasets.usage.misc import as_last_date
+from anemoi.datasets.usage.misc import as_first_date, as_last_date
 
 LOG = logging.getLogger(__name__)
 
@@ -129,7 +127,7 @@ class Statistics(BaseModel):
         """
         base_dates = np.asarray(base_dates)
         steps = np.asarray(steps)
-        assert np.all(np.diff(steps) >= 0), f"steps must be sorted ascending, got {steps}"
+        assert np.all(np.diff(steps) >= np.timedelta64(0, "s")), f"steps must be sorted ascending, got {steps}"
         valid_times = np.unique((base_dates[:, None] + steps[None, :]).ravel())
 
         start, end = self.statistics_dates(list(valid_times))
