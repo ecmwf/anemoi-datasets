@@ -254,13 +254,38 @@ class Join(Combined):
         Returns
         -------
         Dict[str, NDArray[Any]]
-            The statistics tendencies of the joined dataset.
+            The statistics tendencies of the joined dataset. The variables of a dataset that has no
+            tendency statistics for ``delta``, such as a static field, are NaN.
+
+        Raises
+        ------
+        KeyError
+            If none of the joined datasets has tendency statistics for ``delta``.
         """
         if delta is None:
             delta = self.frequency
+
+        # A dataset without tendency statistics for this delta raises KeyError; it is kept as None.
+        per_dataset = []
+        for d in self.datasets:
+            try:
+                per_dataset.append(d.statistics_tendencies(delta))
+            except KeyError:
+                per_dataset.append(None)
+
+        available = [stats for stats in per_dataset if stats is not None]
+        if not available:
+            raise KeyError(f"None of the joined datasets has tendency statistics for delta {delta!r}.")
+
         return {
-            k: np.concatenate([d.statistics_tendencies(delta)[k] for d in self.datasets], axis=0)
-            for k in self.datasets[0].statistics_tendencies(delta)
+            k: np.concatenate(
+                [
+                    stats[k] if stats is not None else np.full(len(d.variables), np.nan, dtype=available[0][k].dtype)
+                    for d, stats in zip(self.datasets, per_dataset)
+                ],
+                axis=0,
+            )
+            for k in available[0]
         }
 
     def source(self, index: int) -> Source:
