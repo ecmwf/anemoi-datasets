@@ -12,12 +12,14 @@ import datetime
 import numpy as np
 import pytest
 import xarray as xr
-from earthkit.data.readers.xarray.coordinates import DateCoordinate
-from earthkit.data.readers.xarray.coordinates import LatitudeCoordinate
-from earthkit.data.readers.xarray.coordinates import LevelCoordinate
-from earthkit.data.readers.xarray.coordinates import LongitudeCoordinate
-from earthkit.data.readers.xarray.coordinates import StepCoordinate
-from earthkit.data.readers.xarray.coordinates import TimeCoordinate
+from earthkit.data.readers.xarray.coordinates import (
+    DateCoordinate,
+    LatitudeCoordinate,
+    LevelCoordinate,
+    LongitudeCoordinate,
+    StepCoordinate,
+    TimeCoordinate,
+)
 from earthkit.data.readers.xarray.fieldlist import XArrayFieldList
 from earthkit.data.readers.xarray.time import ForecastFromValidTimeAndStep
 from earthkit.data.readers.xarray.variable import Variable
