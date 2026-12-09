@@ -1208,16 +1208,27 @@ class Dataset(ABC, Sized):
         usage-time transformations traversed on the way down.
 
         The ``Projection`` class is layout-specific and resolved through
-        :meth:`usage_factory_load` (currently only the gridded layout
-        provides one).
+        :meth:`usage_factory_load`. Only the gridded layout provides one.
 
         Returns
         -------
         ProjectionBase
             The resolved projection(s) — see
-            ``anemoi.datasets.usage.common.projection``.
+            ``anemoi.datasets.usage.gridded.projection``.
+
+        Raises
+        ------
+        NotImplementedError
+            If the dataset's layout does not support origin tracking
+            (e.g. tabular or trajectories datasets).
         """
-        Projection = self.usage_factory_load("Projection")
+        try:
+            Projection = self.usage_factory_load("Projection")
+        except ValueError:
+            raise NotImplementedError(
+                f"Origin tracking (origins(), variables_origins(), components()) is only supported for"
+                f" gridded datasets, not for `{self.__class__.__name__}`"
+            ) from None
 
         slices = tuple(slice(0, i, 1) for i in self.shape)
         return self.project(Projection(slices))
