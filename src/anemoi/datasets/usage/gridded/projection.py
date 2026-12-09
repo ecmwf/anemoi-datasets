@@ -309,10 +309,16 @@ class Projection(ProjectionBase):
         Used by index-changing wrappers (``select`` on the variable axis,
         ``subset`` on the date axis): the wrapper presents positions
         ``0..n-1`` that map to ``indices`` in the forwarded dataset. The
-        kept positions are compressed into slices
-        (:func:`_indices_to_slices`) and each is composed with the current
-        axis slice — first the index mapping, then this projection's own
-        selection — yielding one projection per contiguous run.
+        projection's own selection is first mapped through ``indices``
+        (picking the forwarded positions it reaches), and only then
+        compressed into slices (:func:`_indices_to_slices`), yielding one
+        projection per run. Composing per run instead would apply the
+        selection to each run separately, which is wrong as soon as the
+        kept positions form more than one run (e.g. ``select`` + ``drop``,
+        a reordering, or stacked date subsets).
+
+        The order of ``indices`` is not preserved: origins are looked up
+        by variable name, so only the set of reached positions matters.
 
         Parameters
         ----------
@@ -326,16 +332,11 @@ class Projection(ProjectionBase):
         Projection or ProjectionList
             The projection(s) in the forwarded dataset's coordinates.
         """
-        length = max(indices) + 1
-        slices = _indices_to_slices(indices)
-        this_slice = self.slices[axis]
-        combined = []
-
-        for s in slices:
-            combined.append(_combine_slices(max(this_slice.stop, s.stop, length), s, this_slice))
+        kept = [indices[i] for i in range(len(indices))[_combine_slices(len(indices), self.slices[axis])]]
+        slices = _indices_to_slices(kept) or [slice(0, 0, 1)]
 
         projections = [
-            Projection([c if i == axis else self.slices[i] for i in range(len(self.slices))]) for c in combined
+            Projection([s if i == axis else self.slices[i] for i in range(len(self.slices))]) for s in slices
         ]
 
         return self.list_or_single(projections)
