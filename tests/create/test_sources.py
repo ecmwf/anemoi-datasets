@@ -38,6 +38,23 @@ def _run_one_group(recipe):
     return builder.select(TestContext(recipe), next(iter(group)))
 
 
+def _skip_if_planetary_computer_unavailable(collection_id: str) -> None:
+    """Skip the test if the Planetary Computer collection cannot be fetched.
+
+    A general internet check is not enough: the STAC API can be unreachable or
+    fail on its own. This mirrors the source, which opens the catalogue without
+    signing and only signs the assets it reads.
+    """
+    import pystac_client
+    import requests
+
+    try:
+        catalog = pystac_client.Client.open("https://planetarycomputer.microsoft.com/api/stac/v1/")
+        catalog.get_collection(collection_id)
+    except (pystac_client.exceptions.APIError, requests.exceptions.RequestException) as e:
+        pytest.skip(f"Planetary Computer collection {collection_id!r} is not available: {e}")
+
+
 @skip_if_offline
 def test_grib(get_test_data: callable) -> None:
     """Test the creation of a dataset from GRIB files.
@@ -1083,6 +1100,8 @@ def test_planetary_computer_conus404() -> None:
     """Test loading and validating the planetary_computer_conus404 dataset."""
     import pystac_client
 
+    _skip_if_planetary_computer_unavailable("conus404")
+
     recipe = {
         "dates": {
             "start": "2022-01-01",
@@ -1173,6 +1192,8 @@ def test_planetary_computer_multipart(
     file with data variable name:STAC key inequality
     """
     import pystac_client
+
+    _skip_if_planetary_computer_unavailable(collection_id)
 
     search_params = {
         **search_params,
