@@ -12,38 +12,31 @@ import datetime
 import itertools
 import os
 from collections.abc import Callable
-from functools import cache
-from functools import wraps
+from functools import cache, wraps
 from typing import Any
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 import rich
 import zarr
-from anemoi.utils.dates import frequency_to_string
-from anemoi.utils.dates import frequency_to_timedelta
+from anemoi.utils.dates import frequency_to_string, frequency_to_timedelta
 
-from anemoi.datasets import MissingDateError
+from anemoi.datasets import MissingDateError, open_dataset
 from anemoi.datasets import __version__ as _anemoi_datasets_version
-from anemoi.datasets import open_dataset
-from anemoi.datasets.misc.testing import FastGroup
-from anemoi.datasets.misc.testing import default_test_indexing
+from anemoi.datasets.misc.testing import FastGroup, default_test_indexing
 from anemoi.datasets.usage.common.rename import Rename
 from anemoi.datasets.usage.dataset import Dataset
 from anemoi.datasets.usage.gridded.concat import Concat
 from anemoi.datasets.usage.gridded.ensemble import Ensemble
-from anemoi.datasets.usage.gridded.grids import Cutout
-from anemoi.datasets.usage.gridded.grids import GridsBase
+from anemoi.datasets.usage.gridded.grids import Cutout, GridsBase
 from anemoi.datasets.usage.gridded.join import Join
 from anemoi.datasets.usage.gridded.masked import Masking
 from anemoi.datasets.usage.gridded.select import Select
 from anemoi.datasets.usage.gridded.statistics import Statistics
 from anemoi.datasets.usage.gridded.store import GriddedZarr
 from anemoi.datasets.usage.gridded.subset import Subset
-from anemoi.datasets.usage.misc import as_first_date
-from anemoi.datasets.usage.misc import as_last_date
+from anemoi.datasets.usage.misc import as_first_date, as_last_date
 
 VALUES = 10
 
@@ -197,6 +190,10 @@ def create_zarr(
 
     root.attrs["data_request"] = {"grid": 1, "area": "g", "param_level": {}}
     root.attrs["variables_metadata"] = {v: {} for v in vars}
+    root.attrs["origins"] = {
+        "version": 1,
+        "origins": [{"variables": [v], "origin": {"type": "source", "name": "test", "param": v, "k": k}} for v in vars],
+    }
 
     if missing:
         missing_dates = []
@@ -1948,6 +1945,72 @@ def test_join_reads_like_concatenated_members() -> None:
         expected = np.concatenate([d[1:6, :, :, 2:9] for d in ds.datasets], axis=1)
         with patch.object(Dataset, "_read_into", side_effect=AssertionError):
             assert ds[1:6, :, :, 2:9].tobytes() == expected.tobytes()
+
+
+@mockup_open_zarr
+def test_fill_missing_dates_at_the_edges() -> None:
+    """Test filling missing dates with no available date on one side."""
+    base = open_dataset("test-2021-2021-24h-o96-abcd")
+    extended = dict(dataset="test-2021-2021-24h-o96-abcd", extend_start="2020-12-30", extend_end="2022-01-02")
+
+    closest = open_dataset(extended, fill_missing_dates="closest")
+    assert len(closest) == len(base) + 4
+    for n in (0, 1, 2):
+        assert (closest[n] == base[0]).all()
+    for n in (-1, -2, -3):
+        assert (closest[n] == base[-1]).all()
+    assert (closest[1:4] == base[[0, 0, 1]]).all()
+
+    # The first date is missing in the store itself.
+    missing = open_dataset("missing-2021-2021-24h-o96-abcd")
+    closest = open_dataset("missing-2021-2021-24h-o96-abcd", fill_missing_dates="closest")
+    assert (closest[0] == missing[1]).all()
+
+    # Extend over a store that has missing dates (the first of each month).
+    closest = open_dataset(
+        dict(dataset="missing-2021-2021-24h-o96-abcd", extend_end="2022-01-02"), fill_missing_dates="closest"
+    )
+    assert (closest[31] == missing[32]).all()
+    assert (closest[-1] == missing[-1]).all()
+    assert (closest[30:33] == np.stack([missing[30], missing[32], missing[32]])).all()
+
+    interpolate = open_dataset(extended, fill_missing_dates="interpolate")
+    for n in (0, -1):
+        with pytest.raises(MissingDateError):
+            interpolate[n]
+
+    interpolate = open_dataset("missing-2021-2021-24h-o96-abcd", fill_missing_dates="interpolate")
+    assert (interpolate[31] == (missing[30] + missing[32]) / 2).all()
+    with pytest.raises(MissingDateError):
+        interpolate[0]
+
+
+@mockup_open_zarr
+def test_extend_and_fill_missing_dates() -> None:
+    """Test that extending a dataset keeps its missing dates, so that they are filled."""
+    main = "test-2021-2021-24h-o96-efgh-1-2"
+    member = dict(dataset="missing-2021-2021-24h-o96-abcd-1-2", extend_start="2020-12-30", extend_end="2022-01-02")
+    ds = open_dataset(member)
+    raises = set()
+    for n in range(len(ds)):
+        try:
+            ds[n]
+        except MissingDateError:
+            raises.add(n)
+    assert ds.missing == raises
+
+    # A member of a join, like a forcing series extended to the dates of the main dataset.
+    member = dict(member, start="2021-01-01", end="2021-06-30")
+    stored = open_dataset(member)
+    for fill in ("closest", "nan"):
+        ds = open_dataset(join=[dict(dataset=main, end="2021-06-30"), dict(member, fill_missing_dates=fill)])
+        for dates in (range(27, 33), range(170, 181)):
+            result = ds[dates.start : dates.stop, :, :, :]
+            for n, row in zip(dates, result[:, 4:]):
+                if n in stored.missing:
+                    assert fill == "closest" or np.isnan(row).all(), (fill, n)
+                else:
+                    assert row.tobytes() == stored[n].tobytes(), (fill, n)
 
 
 if __name__ == "__main__":

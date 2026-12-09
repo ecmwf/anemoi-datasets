@@ -21,22 +21,20 @@ import zarr
 from anemoi.utils.dates import frequency_to_timedelta
 from numpy.typing import NDArray
 
-from anemoi.datasets.compat import DebugStore
-from anemoi.datasets.compat import DirectoryStore
-from anemoi.datasets.compat import HTTPStore
-from anemoi.datasets.compat import LRUStoreCache
-from anemoi.datasets.compat import S3Store
-from anemoi.datasets.compat import ZarrFileNotFoundError
-from anemoi.datasets.compat import ZipStore
-from anemoi.datasets.compat import zarr_open
-from anemoi.datasets.compat import zarr_version
+from anemoi.datasets.compat import (
+    DebugStore,
+    DirectoryStore,
+    HTTPStore,
+    LRUStoreCache,
+    S3Store,
+    ZarrFileNotFoundError,
+    ZipStore,
+    zarr_open,
+    zarr_version,
+)
 from anemoi.datasets.usage.analytics import collect_analytics
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.dataset import TupleIndex
-from anemoi.datasets.usage.debug import DEBUG_ZARR_LOADING
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import Source
+from anemoi.datasets.usage.dataset import Dataset, Shape, TupleIndex
+from anemoi.datasets.usage.debug import DEBUG_ZARR_LOADING, Node, Source
 from anemoi.datasets.usage.misc import load_config
 from anemoi.datasets.usage.options import Options
 
@@ -205,6 +203,26 @@ class ZarrStore(Dataset):
         # This seems to speed up the reading of the data a lot
         self.data = self.store["data"]
 
+    @cached_property
+    def stored_origins(self) -> dict:
+        """Return the origin of each variable, as stored in the dataset metadata.
+
+        These are the dataset-create-time origins. Not named ``origins``,
+        which would shadow :meth:`Dataset.origins` (the origins of a view,
+        including its usage-time operations).
+        """
+        origins = self.store.attrs.get("origins")
+
+        if origins is None:
+            raise ValueError(f"No 'origins' in {self.path}")
+
+        result = {}
+        for origin in origins["origins"]:
+            for v in origin["variables"]:
+                result[v] = origin["origin"]
+
+        return result
+
     @classmethod
     def from_group(cls, group: zarr.Group, path: str = None, options: Options = None) -> "ZarrStore":
         layout = group.attrs.get("layout", group.attrs.get("format", "gridded"))
@@ -335,28 +353,25 @@ class ZarrStore(Dataset):
         """Collect input sources."""
         pass
 
-    @cached_property
-    def origins(self):
-        origins = self.store.attrs.get("origins")
+    def project(self, projection) -> Any:
+        """Terminate the projection descent at this zarr store.
 
-        if origins is None:
-            import rich
+        The store binds the projection to itself
+        (``projection.from_store`` builds a ``ProjectionStore`` covering
+        the store's full shape) and composes the selection accumulated by
+        the views above (``apply``), yielding the exact store region this
+        view reads.
 
-            rich.print(dict(self.store.attrs))
-            raise ValueError(f"No 'origins' in {self.dataset_name}")
+        Parameters
+        ----------
+        projection : ProjectionBase
+            The projection, in the store's coordinates.
 
-        # version = origins["version"]
-        origins = origins["origins"]
-
-        result = {}
-
-        for origin in origins:
-            for v in origin["variables"]:
-                result[v] = origin["origin"]
-
-        return result
-
-    def project(self, projection):
+        Returns
+        -------
+        ProjectionBase
+            The resolved ``ProjectionStore``(s).
+        """
         slices = tuple(slice(0, i, 1) for i in self.shape)
         return projection.from_store(slices, self).apply(projection)
 

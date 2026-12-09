@@ -13,8 +13,7 @@ import itertools
 import logging
 import math
 import os
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import numpy as np
@@ -30,6 +29,9 @@ from . import Command
 LOG = logging.getLogger(__name__)
 
 MAX_MEMORY_PER_WORKER = 2 * 1024 * 1024 * 1024  # 2 GB per CPU core
+
+COORDINATES = ("latitudes", "longitudes")
+COORDINATES_ATOL = 1e-9
 
 
 class _Error:
@@ -187,6 +189,18 @@ def _compare_arrays(errors, a: zarr.Array, b: zarr.Array, path: str, tolerance=1
         return True
 
 
+def _compare_coordinates(errors, a: zarr.Array, b: zarr.Array, path: str) -> None:
+    """Compare two coordinate arrays, allowing for platform-dependent rounding."""
+    a = a[:]
+    b = b[:]
+
+    if np.allclose(a, b, rtol=0, atol=COORDINATES_ATOL, equal_nan=True):
+        return
+
+    close = "close" if np.allclose(a, b, equal_nan=True) else "different"
+    errors.error(f"🧮 {path}: arrays are {close} {a}, {b} {a - b}")
+
+
 def _compare_zarrs(errors, reference, actual, data, *path) -> None:
     """Compare two datasets."""
 
@@ -261,7 +275,9 @@ def _compare_zarrs(errors, reference, actual, data, *path) -> None:
         # order (e.g. accumulated fields).
         is_data = key == "data"
 
-        if "stdev" in key:
+        if key in COORDINATES:
+            _compare_coordinates(errors, a, b, f"{'.'.join(path)}.{key}")
+        elif "stdev" in key:
             # extend tolerance for standard deviation comparisons
             _compare_arrays(errors, a, b, f"{'.'.join(path)}.{key}", tolerance=1e-5, close_ok=is_statistic)
         else:
@@ -379,12 +395,14 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
             except (ValueError, TypeError):
                 pass
             # Treat unit strings that are physically equivalent as equal
-            # (e.g. 'K' == 'kelvin', 'dimensionless' == '').
+            # (e.g. 'K' == 'kelvin', 'dimensionless' == ''). Units.from_any
+            # also normalises strings pint cannot parse, so GRIB prose such
+            # as 'm of water equivalent' matches its earthkit-normalised
+            # form 'm.of.water.equivalent'.
             try:
-                import pint as _pint
+                from earthkit.utils.units.units import Units
 
-                _ureg = _pint.UnitRegistry()
-                if _ureg.Unit(reference) == _ureg.Unit(actual):
+                if Units.from_any(reference) == Units.from_any(actual):
                     return
             except Exception:
                 pass

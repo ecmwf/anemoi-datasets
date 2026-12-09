@@ -14,8 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 import zarr
-from anemoi.utils.testing import skip_if_offline
-from anemoi.utils.testing import skip_missing_packages
+from anemoi.utils.testing import skip_if_offline, skip_missing_packages
 
 from anemoi.datasets import open_dataset
 
@@ -36,6 +35,23 @@ def _run_one_group(recipe):
     builder = InputBuilder(recipe.input, recipe.data_sources)
     group = Groups(recipe.dates, recipe.build.group_by)
     return builder.select(TestContext(recipe), next(iter(group)))
+
+
+def _skip_if_planetary_computer_unavailable(collection_id: str) -> None:
+    """Skip the test if the Planetary Computer collection cannot be fetched.
+
+    A general internet check is not enough: the STAC API can be unreachable or
+    fail on its own. This mirrors the source, which opens the catalogue without
+    signing and only signs the assets it reads.
+    """
+    import pystac_client
+    import requests
+
+    try:
+        catalog = pystac_client.Client.open("https://planetarycomputer.microsoft.com/api/stac/v1/")
+        catalog.get_collection(collection_id)
+    except (pystac_client.exceptions.APIError, requests.exceptions.RequestException) as e:
+        pytest.skip(f"Planetary Computer collection {collection_id!r} is not available: {e}")
 
 
 @skip_if_offline
@@ -666,8 +682,7 @@ def test_grib_message_without_accessor(tmp_path) -> None:
     import xarray as xr
     from anemoi.transform.fields import new_field_from_numpy
 
-    from anemoi.datasets.create.gridded.result import _grib_message
-    from anemoi.datasets.create.gridded.result import _name_level
+    from anemoi.datasets.create.gridded.result import _grib_message, _name_level
 
     path = _write_grib(
         tmp_path / "stl2.grib",
@@ -1083,6 +1098,8 @@ def test_planetary_computer_conus404() -> None:
     """Test loading and validating the planetary_computer_conus404 dataset."""
     import pystac_client
 
+    _skip_if_planetary_computer_unavailable("conus404")
+
     recipe = {
         "dates": {
             "start": "2022-01-01",
@@ -1173,6 +1190,8 @@ def test_planetary_computer_multipart(
     file with data variable name:STAC key inequality
     """
     import pystac_client
+
+    _skip_if_planetary_computer_unavailable(collection_id)
 
     search_params = {
         **search_params,

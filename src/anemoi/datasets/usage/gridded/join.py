@@ -16,20 +16,16 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import FullIndex
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.dataset import TupleIndex
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import Source
-from anemoi.datasets.usage.debug import debug_indexing
+from anemoi.datasets.usage.dataset import Dataset, FullIndex, Shape, TupleIndex
+from anemoi.datasets.usage.debug import Node, Source, debug_indexing
 from anemoi.datasets.usage.forwards import Combined
-from anemoi.datasets.usage.gridded.indexing import apply_index_to_slices_changes
-from anemoi.datasets.usage.gridded.indexing import expand_list_indexing
-from anemoi.datasets.usage.gridded.indexing import index_to_slices
-from anemoi.datasets.usage.gridded.indexing import update_tuple
-from anemoi.datasets.usage.misc import _auto_adjust
-from anemoi.datasets.usage.misc import _open
+from anemoi.datasets.usage.gridded.indexing import (
+    apply_index_to_slices_changes,
+    expand_list_indexing,
+    index_to_slices,
+    update_tuple,
+)
+from anemoi.datasets.usage.misc import _auto_adjust, _open
 from anemoi.datasets.usage.options import Options
 
 LOG = logging.getLogger(__name__)
@@ -324,7 +320,25 @@ class Join(Combined):
 
         raise ValueError(f"Invalid index {index} {[d.shape for d in self.datasets]}")
 
-    def project(self, projection):
+    def project(self, projection) -> Any:
+        """Fan the projection out into the joined datasets.
+
+        A ``join`` partitions the *variables* across its constituents:
+        each occupies a contiguous block along the variable axis (axis
+        1), so the projection is shifted by minus the block's offset to
+        land in that dataset's own variable coordinates. Variables
+        outside a constituent compose to an empty selection there.
+
+        Parameters
+        ----------
+        projection : ProjectionBase
+            The projection, in the joined dataset's coordinates.
+
+        Returns
+        -------
+        ProjectionBase
+            The resolved projections of all constituents.
+        """
         result = []
         offset = 0
 

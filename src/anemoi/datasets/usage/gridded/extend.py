@@ -16,20 +16,17 @@ import numpy as np
 from anemoi.utils.dates import frequency_to_timedelta
 from numpy.typing import NDArray
 
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import FullIndex
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.dataset import TupleIndex
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import debug_indexing
+from anemoi.datasets.usage.dataset import Dataset, FullIndex, Shape, TupleIndex
+from anemoi.datasets.usage.debug import Node, debug_indexing
 from anemoi.datasets.usage.forwards import Forwards
 from anemoi.datasets.usage.gridded import MissingDateError
-from anemoi.datasets.usage.gridded.indexing import apply_index_to_slices_changes
-from anemoi.datasets.usage.gridded.indexing import expand_list_indexing
-from anemoi.datasets.usage.gridded.indexing import index_to_slices
-from anemoi.datasets.usage.gridded.indexing import update_tuple
-from anemoi.datasets.usage.misc import as_first_date
-from anemoi.datasets.usage.misc import as_last_date
+from anemoi.datasets.usage.gridded.indexing import (
+    apply_index_to_slices_changes,
+    expand_list_indexing,
+    index_to_slices,
+    update_tuple,
+)
+from anemoi.datasets.usage.misc import as_first_date, as_last_date
 
 LOG = logging.getLogger(__name__)
 
@@ -84,8 +81,8 @@ class Extend(Forwards):
         if self._extend_end is None:
             self._extend_end = last
 
-        self._before = (first - self._extend_start) // frequency64
-        self._after = (self._extend_end - last) // frequency64
+        self._before = int((first - self._extend_start) // frequency64)
+        self._after = int((self._extend_end - last) // frequency64)
 
     @debug_indexing
     @expand_list_indexing
@@ -199,7 +196,8 @@ class Extend(Forwards):
     @cached_property
     def missing(self) -> set[int]:
         """Get the missing data indices."""
-        return set(range(self._before)) | self.forward.missing | set(range(len(self.forward) + self._before, self._len))
+        shifted = {i + self._before for i in self.forward.missing}
+        return set(range(self._before)) | shifted | set(range(len(self.forward) + self._before, self._len))
 
     def forwards_subclass_metadata_specific(self) -> dict[str, Any]:
         """Get the metadata specific to the InterpolateFrequency subclass.
