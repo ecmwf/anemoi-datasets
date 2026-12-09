@@ -10,7 +10,7 @@
 import logging
 from typing import Any
 
-import earthkit.data as ekd
+from anemoi.transform import FieldList
 
 from anemoi.datasets.create.sources.mars.retrieval import fire_prebuilt_requests
 
@@ -41,7 +41,7 @@ def _to_list(x: list | tuple | Any) -> list[Any]:
 @source_registry.register("hindcasts")
 class HindcastsSource(LegacySource):
     @staticmethod
-    def _execute(context: Any, dates: list[Any], **request: dict[str, Any]) -> ekd.FieldList:
+    def _execute(context: Any, dates: list[Any], **request: dict[str, Any]) -> FieldList:
         """Generates hindcast requests based on the provided dates and request parameters.
 
         Parameters
@@ -55,7 +55,7 @@ class HindcastsSource(LegacySource):
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             A MultiFieldList containing the hindcast data.
         """
         from anemoi.datasets.dates import HindcastsDates
@@ -82,7 +82,7 @@ class HindcastsSource(LegacySource):
             requests.append(r)
 
         if len(requests) == 0:
-            return ekd.create_fieldlist()
+            return FieldList()
 
         context.trace("H️", f"Will run {len(requests)} hindcast requests")
         return fire_prebuilt_requests(context, requests)

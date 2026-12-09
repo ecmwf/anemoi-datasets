@@ -147,6 +147,7 @@ strict = false
 
 [tool.pytest]
 ini_options.testpaths = "tests"
+ini_options.pythonpath = [ "tests" ]
 ini_options.addopts = [
   "--numprocesses=logical",
   "--maxprocesses=16",
