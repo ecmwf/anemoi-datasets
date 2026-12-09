@@ -13,13 +13,10 @@ from typing import Any
 
 import pytest
 from test_data import mockup_open_zarr
-from test_trajectories import make_trajectories_zarr
-from test_trajectories import open_trajectories_zarr
+from test_trajectories import make_trajectories_zarr, open_trajectories_zarr
 
 from anemoi.datasets import open_dataset
-from anemoi.datasets.usage.gridded.projection import Projection
-from anemoi.datasets.usage.gridded.projection import _combine_slices
-from anemoi.datasets.usage.gridded.projection import _indices_to_slices
+from anemoi.datasets.usage.gridded.projection import Projection, _combine_slices, _indices_to_slices
 
 
 def _origin(variable: str, k: int = 0) -> dict:
