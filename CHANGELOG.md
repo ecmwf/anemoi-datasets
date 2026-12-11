@@ -8,6 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
+## [0.6.0](https://github.com/ecmwf/anemoi-datasets/compare/0.5.52...0.6.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* anemoi-datasets now requires earthkit-data 1.x. Datasets built with it differ from those built on `main` only in:
+    - the stored `order_by` and `remapping` attributes, which use earthkit
+    1.0 component names (`time.valid_datetime`, `ensemble.member`,
+    `{parameter.variable}_{labels.anemoi_levelist}`);
+    - `units`, recorded where `main` recorded none, e.g. a GRIB message
+    whose units only earthkit 1.0 decodes. Known remaining differences:
+    fields from the `anemoi-dataset` source and xarray variables without a
+    `units` attribute get `dimensionless`, `rescale` keeps the source units,
+    and renamed forcings carry their template's `mars` and `grib` keys.
+
+### Features
+
+* Update to earthkit 1.0 API ([#825](https://github.com/ecmwf/anemoi-datasets/issues/825)) ([8bc6d19](https://github.com/ecmwf/anemoi-datasets/commit/8bc6d194ca85e25ebf8ff32a9409374108c62af6))
+
+
+### Bug Fixes
+
+* Add missing Projection for Dataset.origins(); small earthkit 1.x fixes ([#862](https://github.com/ecmwf/anemoi-datasets/issues/862)) ([a48658e](https://github.com/ecmwf/anemoi-datasets/commit/a48658ec2841d5061def1ee3c7a95978df015d77))
+* **compare:** Tolerate platform rounding in grid coordinates ([#866](https://github.com/ecmwf/anemoi-datasets/issues/866)) ([cecafa4](https://github.com/ecmwf/anemoi-datasets/commit/cecafa4105f483f79ad754fd7ed5759c8e6cbe13))
+* Fill_missing_dates closest and interpolate at the edges of a dataset ([#833](https://github.com/ecmwf/anemoi-datasets/issues/833)) ([beee606](https://github.com/ecmwf/anemoi-datasets/commit/beee606ded1678cfe6e72b0d664684846df04341))
+* **planetary_computer:** Sign only the assets that are read ([#870](https://github.com/ecmwf/anemoi-datasets/issues/870)) ([c114b0d](https://github.com/ecmwf/anemoi-datasets/commit/c114b0dea20939108fd35cc192ceb704e48fc4b6))
+* Raise when out of bounds ([#709](https://github.com/ecmwf/anemoi-datasets/issues/709)) ([e05e606](https://github.com/ecmwf/anemoi-datasets/commit/e05e606f054db9bf772ab644d04f42aa1a5cf9ce))
+* Reopen zip stores in processes forked after they were opened ([#861](https://github.com/ecmwf/anemoi-datasets/issues/861)) ([6f53903](https://github.com/ecmwf/anemoi-datasets/commit/6f539036c443b7a3c86d51d92f06e30f4c8c1a02))
+
 ## [0.5.52](https://github.com/ecmwf/anemoi-datasets/compare/0.5.51...0.5.52) (2026-11-30)
 
 
