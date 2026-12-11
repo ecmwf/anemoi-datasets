@@ -35,7 +35,7 @@ UNITS = dict(
 )
 
 
-def _units_for(field: Any) -> str:
+def _units_for(field: Any) -> str | None:
     """Return the units of a forcing field.
 
     Looks up the ``UNITS`` table by ``parameter.variable`` first so that
@@ -45,7 +45,17 @@ def _units_for(field: Any) -> str:
     param_var = field.get("parameter.variable", default=None)
     if param_var is not None and param_var in UNITS:
         return UNITS[param_var]
-    return field.get("metadata.units", default=None)
+    # Not ``metadata.units``: that is the raw GRIB key of the *template* (e.g.
+    # "K" for a 2t template), which a forcing field must not report.
+    units = field.get("parameter.units", default=None)
+    return None if units is None else str(units)
+
+
+def _units_metadata(field: Any) -> dict[str, str]:
+    """The units to set on a forcing field: none when they are not known, so
+    that ``units=None`` does not clobber the ``parameter.units`` component."""
+    units = _units_for(field)
+    return {} if units is None else {"units": units}
 
 
 @source_registry.register("forcings")
@@ -73,7 +83,7 @@ class ForcingsSource(Source):
             param=self.param,
             number=self._numbers(),
         )
-        result = [Field.with_new_metadata(f, units=_units_for(f)) for f in fields]
+        result = [Field.with_new_metadata(f, **_units_metadata(f)) for f in fields]
         return FieldList.from_fields(result)
 
     def execute_forecast_dates(self, dates: ForecastDates) -> Any:
@@ -104,6 +114,6 @@ class ForcingsSource(Source):
                 step=vt - bt,
             )
             for f in fields_by_vdt.get(vt, []):
-                result.append(Field.with_new_metadata(f, units=_units_for(f), **meta))
+                result.append(Field.with_new_metadata(f, **_units_metadata(f), **meta))
 
         return FieldList.from_fields(result)
