@@ -271,15 +271,16 @@ class GriddedAsTrajectory(Forwards):
     # ------------------------------------------------------------------
 
     def statistics_tendencies(self, delta: datetime.timedelta | None = None) -> dict[str, NDArray[Any]]:
-        """Return the underlying gridded dataset's tendencies.
+        """Return the underlying gridded dataset's tendencies over ``delta``.
 
-        The broadcast gridded variables carry the gridded dataset's own
-        tendencies (computed along the gridded time axis at its own frequency).
-        The trajectory step-frequency ``delta`` propagated by the join does not
-        apply to them, so it is ignored and the gridded dataset's default is
-        used — this never raises for a lack of a step-frequency tendencies key.
+        The value at ``(base date, step)`` is the gridded field at valid time
+        ``base date + step``, so the change between two steps ``delta`` apart is
+        the gridded dataset's change over ``delta``. Without ``delta``, the
+        gridded dataset's own default is used. A gridded dataset without
+        tendency statistics for ``delta`` raises ``KeyError``; a join then gives
+        its variables NaN.
         """
-        return self.forward.statistics_tendencies()
+        return self.forward.statistics_tendencies(delta)
 
     def forwards_subclass_metadata_specific(self) -> dict[str, Any]:
         return {"broadcast": "gridded_as_trajectory"}
