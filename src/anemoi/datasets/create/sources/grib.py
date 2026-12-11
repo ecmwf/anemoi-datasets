@@ -88,7 +88,6 @@ def _expand(paths: list[str]) -> Any:
 
 @source_registry.register("grib")
 class GribSource(Source):
-
     def __init__(
         self,
         context: Any,

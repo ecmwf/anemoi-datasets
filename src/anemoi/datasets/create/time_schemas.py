@@ -111,9 +111,7 @@ class Steps(BaseModel):
         for name in ("start", "end", "frequency"):
             value = getattr(self, name)
             if value.total_seconds() % 60:
-                raise ValueError(
-                    f"'steps.{name}' must be a whole number of minutes, " f"got {frequency_to_string(value)}"
-                )
+                raise ValueError(f"'steps.{name}' must be a whole number of minutes, got {frequency_to_string(value)}")
         return self
 
     @cached_property

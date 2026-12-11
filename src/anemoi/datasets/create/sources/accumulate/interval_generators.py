@@ -370,9 +370,9 @@ def _interval_generator_factory(
 
             _class, _stream, _origin = source.get("class", None), source.get("stream", None), source.get("origin", None)
 
-            assert (
-                _class is not None
-            ), "Availability should be automatically determined from mars source, but the mars source has no 'class'"
+            assert _class is not None, (
+                "Availability should be automatically determined from mars source, but the mars source has no 'class'"
+            )
 
             if (_stream is None) or (_origin is None):
                 LOG.warning(

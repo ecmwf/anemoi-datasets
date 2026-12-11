@@ -193,7 +193,7 @@ class ReduceSource(Source):
                 default = "fc" if self.is_run_anchored else "an"
                 source_config["type"] = default
                 LOG.warning(
-                    f"{self.name}: assuming 'type: {default}' for the mars source as the recipe " "did not specify one"
+                    f"{self.name}: assuming 'type: {default}' for the mars source as the recipe did not specify one"
                 )
             if "levtype" not in source_config:
                 source_config["levtype"] = "sfc"
@@ -416,7 +416,7 @@ class ReduceSource(Source):
                 for (vdate, basetime), key in missing[:20]
             )
             raise ValueError(
-                f"{self.name}: no source data at all for {len(missing)} (date, variable) " f"combination(s):\n{detail}"
+                f"{self.name}: no source data at all for {len(missing)} (date, variable) combination(s):\n{detail}"
             )
 
         LOG.info("%s: created %d reduced fields over %s", self.name, len(fields), frequency_to_string(self.period))

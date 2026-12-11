@@ -149,12 +149,12 @@ strict = false
 
 [tool.pytest]
 ini_options.testpaths = "tests"
+ini_options.pythonpath = [ "tests" ]
 ini_options.addopts = [
   "--numprocesses=logical",
   "--maxprocesses=16",
   "--strict-config",
 ]
-ini_options.pythonpath = [ "tests" ]
 
 [tool.pydocstringformatter]
 write = true

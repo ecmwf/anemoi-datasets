@@ -479,7 +479,6 @@ class ProjectionStore(ProjectionBase):
         result = []
 
         for projection in projections:
-
             slices = []
             for a, b in zip(self.slices, projection.slices):
                 slices.append(_combine_slices(a.stop, a, b))
@@ -517,12 +516,10 @@ class ProjectionStore(ProjectionBase):
         """
         result = {}
         for variable in self.variables():
-
             origins = self.store.origins[variable]
 
             pipe = []
             for transformation in self.transformations:
-
                 action = transformation.origin_transformation(variable, origins)
                 if isinstance(action, tuple):
                     # Needed to support 'rename'
@@ -543,7 +540,6 @@ class ProjectionStore(ProjectionBase):
             result[variable] = origins
 
         if compressed:
-
             compressed_result = defaultdict(list)
             for k, v in result.items():
                 compressed_result[_hashable(v)].append((k, v))

@@ -319,8 +319,7 @@ class ValidTimeCovering(Covering):
     ) -> list[SignedInterval]:
         if basetime is not None:
             raise NotImplementedError(
-                "ValidTimeCovering describes base-less source data and does not honour "
-                "an externally-imposed basetime."
+                "ValidTimeCovering describes base-less source data and does not honour an externally-imposed basetime."
             )
         length_seconds = self.length.total_seconds()
         window_seconds = (end - start).total_seconds()

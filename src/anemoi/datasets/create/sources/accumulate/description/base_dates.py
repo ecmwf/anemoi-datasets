@@ -63,7 +63,7 @@ def _wildcards_to_selectors(patterns: list[str]) -> dict:
         p = pattern.strip()
         if " " not in p:
             raise ValueError(
-                f"Invalid base_dates pattern {pattern!r}: expected '<date> <time>' " "(e.g. '????-??-?? 06:00')"
+                f"Invalid base_dates pattern {pattern!r}: expected '<date> <time>' (e.g. '????-??-?? 06:00')"
             )
         date_part, time_part = p.split(" ", 1)
         time_part = time_part.strip()

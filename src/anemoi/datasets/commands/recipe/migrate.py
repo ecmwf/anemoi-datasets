@@ -556,7 +556,7 @@ def _convert_accumulate_block(block: dict, trajectories: bool) -> dict:
                 # The old code only read the block-level scheme key in the
                 # trajectory branch; anywhere else it was dead weight.
                 LOG.warning(
-                    "Dropping accumulate 'accumulation: %s' — it was only used in " "'layout: trajectories' recipes.",
+                    "Dropping accumulate 'accumulation: %s' — it was only used in 'layout: trajectories' recipes.",
                     v,
                 )
                 continue

@@ -199,9 +199,7 @@ def _precheck_from(value: Any) -> Any:
         )
 
     if "frequency" not in value:
-        raise ValueError(
-            "'from:' needs a 'frequency:' — the cadence of the source data, e.g. " "'from: {frequency: 6h}'"
-        )
+        raise ValueError("'from:' needs a 'frequency:' — the cadence of the source data, e.g. 'from: {frequency: 6h}'")
 
     return value
 

@@ -121,7 +121,7 @@ def infer_from_trajectories(source_name: str | None, source: dict | None) -> Fro
 
     if (_stream is None) or (_origin is None):
         LOG.warning(
-            f"Stream and/or origin unspecified for class {_class}, " f"stream and/or origin will be set as defaults.",
+            f"Stream and/or origin unspecified for class {_class}, stream and/or origin will be set as defaults.",
         )
 
     return FromTrajectories.model_validate(_mars_archive_description(_class, _stream, _origin))

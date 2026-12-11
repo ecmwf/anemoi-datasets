@@ -53,7 +53,8 @@ def _units_for(field: Any) -> str | None:
 
 def _units_metadata(field: Any) -> dict[str, str]:
     """The units to set on a forcing field: none when they are not known, so
-    that ``units=None`` does not clobber the ``parameter.units`` component."""
+    that ``units=None`` does not clobber the ``parameter.units`` component.
+    """
     units = _units_for(field)
     return {} if units is None else {"units": units}
 

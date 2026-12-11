@@ -137,8 +137,7 @@ class Build(BaseModel):
             if self.__dict__.get("remapping"):
                 raise PydanticCustomError(
                     "conflicting_remapping",
-                    "Cannot specify 'remapping' in both 'output' and 'build'. "
-                    "Please use 'build.variable_naming' only.",
+                    "Cannot specify 'remapping' in both 'output' and 'build'. Please use 'build.variable_naming' only.",
                 )
             # Attribute access (not __dict__) so the deprecation warning fires.
             self.remapping = dict(recipe.output.remapping)

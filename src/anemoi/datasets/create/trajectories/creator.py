@@ -20,9 +20,9 @@ from anemoi.utils.dates import frequency_to_string
 from anemoi.utils.dates import frequency_to_timedelta
 
 from anemoi.datasets.buffering import ChunkAlignedWriteBuffer
+from anemoi.datasets.compat import get_zarr_format
 from anemoi.datasets.create.ensembles import ENSEMBLE_KEY
 from anemoi.datasets.create.ensembles import ensemble_member
-from anemoi.datasets.compat import get_zarr_format
 from anemoi.datasets.create.recipe.dates import TrajectoryDates
 from anemoi.datasets.dates.groups import TrajectoryGroups
 

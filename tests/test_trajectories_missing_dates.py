@@ -469,7 +469,6 @@ class TestTrajectoryPrecomputedStatistics:
 
 
 class TestTrajectoryStatisticsEndToEnd:
-
     @pytest.fixture(autouse=True)
     def _restore_seterr(self):
         # ``Creator.__init__`` flips numpy's global error mode to ``raise``;
@@ -629,7 +628,6 @@ class TestTrajectoryStatisticsEndToEnd:
 
 
 class TestGriddedRejectsMMDD:
-
     def test_mmdd_raises(self):
         from anemoi.datasets.create.gridded.creator import SimpleGriddedCreator
 

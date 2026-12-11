@@ -80,7 +80,6 @@ def patch_groupby_keys(group_by: dict | None = None, *, source_name: str = "accu
 
 @source_registry.register("accumulate")
 class AccumulateSource(Source):
-
     schema = AccumulateSchema
 
     def __init__(
@@ -147,9 +146,9 @@ class AccumulateSource(Source):
     def _prepare_source(self):
         """Validate source config and apply MARS defaults."""
         source = self.source
-        assert (
-            isinstance(source, dict) and len(source) == 1
-        ), f"Source must have exactly one key, got {list(source.keys())}"
+        assert isinstance(source, dict) and len(source) == 1, (
+            f"Source must have exactly one key, got {list(source.keys())}"
+        )
         source_name, source_config = next(iter(source.items()))
         if source_name == "mars":
             if "type" not in source_config:

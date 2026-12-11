@@ -194,7 +194,7 @@ def apply_clip(fields: FieldList, specs: list[ClipSpec] | None) -> FieldList:
             params = [spec.param]
         else:
             raise ValueError(
-                f"accumulate clip: parameter {spec.param!r} is not among the accumulated " f"parameters {available}"
+                f"accumulate clip: parameter {spec.param!r} is not among the accumulated parameters {available}"
             )
 
         for param in params:
