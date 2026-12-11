@@ -23,6 +23,8 @@ from anemoi.utils.dates import frequency_to_timedelta
 from anemoi.utils.hindcasts import HindcastDatesTimes
 from anemoi.utils.humanize import print_dates
 
+from anemoi.datasets.create.intervals import step_to_timedelta
+
 _WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
 
 
@@ -105,8 +107,10 @@ def _normalise_dates_aliases(options: dict[str, Any]) -> None:
 def extend(x: str | list[Any] | tuple[Any, ...]) -> Iterator[datetime.datetime]:
     """Extend a date range or list of dates into individual datetime objects.
 
-    Args:
-        x (Union[str, List[Any], Tuple[Any, ...]]): A date range string or list/tuple of dates.
+    Parameters
+    ----------
+    x : str | list[Any] | tuple[Any, ...]
+        A date range string or list/tuple of dates.
 
     Returns
     -------
@@ -184,9 +188,12 @@ class DatesProvider:
     def from_config(cls, *args, **kwargs: Any) -> "DatesProvider":
         """Create a DatesProvider instance from configuration.
 
-        Args:
-            *args (Any): Positional arguments.
-            **kwargs (Any): Configuration parameters.
+        Parameters
+        ----------
+        *args : Any
+            Positional arguments.
+        **kwargs : Any
+            Configuration parameters.
 
         Returns
         -------
@@ -224,8 +231,10 @@ class DatesProvider:
     def __getitem__(self, i: int) -> datetime.datetime:
         """Get a date by index.
 
-        Args:
-            i (int): Index of the date.
+        Parameters
+        ----------
+        i : int
+            Index of the date.
 
         Returns
         -------
@@ -409,7 +418,7 @@ class HindcastsDates(DatesProvider):
     Args:
         start (Union[str, List[str]]): Start date(s).
         end (Union[str, List[str]]): End date(s).
-        steps (List[int]): List of step values.
+        steps (List[Union[int, str]]): List of steps; a bare number means hours.
         years (int): Number of years.
         **kwargs (Any): Additional arguments.
     """
@@ -418,7 +427,7 @@ class HindcastsDates(DatesProvider):
         self,
         start: str | list[str],
         end: str | list[str],
-        steps: list[int] = [0],
+        steps: list[int | str] = [0],
         years: int = 20,
         **kwargs: Any,
     ) -> None:
@@ -427,7 +436,8 @@ class HindcastsDates(DatesProvider):
         Args:
             start (Union[str, List[str]]): Start date(s).
             end (Union[str, List[str]]): End date(s).
-            steps (List[int]): List of step values.
+            steps (List[Union[int, str]]): List of steps; a bare number means
+                hours, a suffixed string is honoured ("6h", "30m").
             years (int): Number of years.
             **kwargs (Any): Additional arguments.
         """
@@ -446,8 +456,7 @@ class HindcastsDates(DatesProvider):
         for hdate, refdate in HindcastDatesTimes(reference_dates=reference_dates, years=years):
             assert refdate - hdate >= datetime.timedelta(days=365), (refdate - hdate, refdate, hdate)
             for step in steps:
-
-                date = hdate + datetime.timedelta(hours=step)
+                date = hdate + step_to_timedelta(step)
 
                 if date in seen:
                     raise ValueError(f"Duplicate date {date}={hdate}+{step} for {refdate} and {seen[date]}")

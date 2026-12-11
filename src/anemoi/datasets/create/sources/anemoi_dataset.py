@@ -16,7 +16,6 @@ from .legacy import LegacySource
 
 @source_registry.register("anemoi_dataset")
 class AnemoiDatasetSource(LegacySource):
-
     @staticmethod
     def _execute(context, dates, params=None, **kwargs):
 
@@ -43,32 +42,27 @@ class AnemoiDatasetSource(LegacySource):
         results = []
 
         ensemble = ds.shape[2] > 1
-        latitudes = ds.latitudes
-        longitudes = ds.longitudes
-        resolution = ds.resolution
+        geography = {"latitudes": ds.latitudes, "longitudes": ds.longitudes}
 
+        # One field per (date, variable, member), described by its earthkit-data 1.0
+        # components. The grid resolution is not a component: it is inferred from the
+        # latitudes when the dataset is built.
         for idx, date in indices:
-
-            metadata = dict(valid_datetime=date, latitudes=latitudes, longitudes=longitudes, resolution=resolution)
-
             for j, y in enumerate(ds[idx]):
-
                 param = vars[j]
                 if param not in params:
                     continue
 
-                # metadata['name'] = param
-                # metadata['param_level'] = param
-                metadata["param"] = param
-
                 for k, e in enumerate(y):
+                    field = {
+                        "values": e,
+                        "parameter": {"variable": param},
+                        "time": {"valid_datetime": date},
+                        "geography": geography,
+                    }
                     if ensemble:
-                        metadata["number"] = k + 1
+                        field["ensemble"] = {"member": k + 1}
 
-                    metadata["values"] = e
-
-                    results.append(metadata.copy())
-
-        print(results[0].keys())
+                    results.append(field)
 
         return FieldList.from_dicts(results)

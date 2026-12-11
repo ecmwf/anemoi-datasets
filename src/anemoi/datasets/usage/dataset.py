@@ -237,7 +237,6 @@ class Dataset(ABC, Sized):
             return Rescale(self, rescale)._subset(**kwargs).mutate()
 
         if "statistics" in kwargs or "statistics_tendencies" in kwargs:
-
             Statistics = self.usage_factory_load("Statistics")
 
             statistics = kwargs.pop("statistics", None)
@@ -446,32 +445,34 @@ class Dataset(ABC, Sized):
         return [i for i, date in enumerate(self.dates) if start <= date <= end]
 
     def _step_to_index(self, step: int | str) -> int:
-        """Convert a step value (in hours) to a step-axis index.
+        """Convert a step value to a step-axis index.
 
         Parameters
         ----------
         step : int or str
-            The forecast step in hours.
+            The forecast step, as a frequency: a bare number means hours
+            (``6``, ``"6"``), a suffixed string is honoured (``"6h"``, ``"30m"``).
 
         Returns
         -------
         int
             Index into the step axis.
         """
-        target = datetime.timedelta(hours=int(step))
+        target = frequency_to_timedelta(step)
         steps = self.steps
         for i, s in enumerate(steps):
             if s.astype("timedelta64[s]").astype(datetime.timedelta) == target:
                 return i
-        raise ValueError(f"step={step}h not found in dataset steps: {steps}")
+        raise ValueError(f"step={frequency_to_string(target)} not found in dataset steps: {steps}")
 
     def _steps_to_indices(self, steps: int | str | list) -> list[int]:
-        """Convert a collection of step values (in hours) to step-axis indices.
+        """Convert a collection of step values to step-axis indices.
 
         Parameters
         ----------
         steps : int, str, or list
-            Step values in hours.  A single value is treated as a 1-element list.
+            Step values as frequencies (a bare number means hours).  A single
+            value is treated as a 1-element list.
 
         Returns
         -------
@@ -492,9 +493,9 @@ class Dataset(ABC, Sized):
         steps = self.steps
         td = [s.astype("timedelta64[s]").astype(datetime.timedelta) for s in steps]
 
-        lo = datetime.timedelta(hours=int(step_start)) if step_start is not None else td[0]
-        hi = datetime.timedelta(hours=int(step_end)) if step_end is not None else td[-1]
-        freq = datetime.timedelta(hours=int(step_frequency)) if step_frequency is not None else None
+        lo = frequency_to_timedelta(step_start) if step_start is not None else td[0]
+        hi = frequency_to_timedelta(step_end) if step_end is not None else td[-1]
+        freq = frequency_to_timedelta(step_frequency) if step_frequency is not None else None
 
         indices = [i for i, s in enumerate(td) if lo <= s <= hi]
 
@@ -504,7 +505,7 @@ class Dataset(ABC, Sized):
             indices = [i for i in indices if (td[i] - base) % freq == datetime.timedelta(0)]
 
         if not indices:
-            raise ValueError(f"No steps found in range [{lo}, {hi}] with frequency {freq}. " f"Available steps: {td}")
+            raise ValueError(f"No steps found in range [{lo}, {hi}] with frequency {freq}. Available steps: {td}")
         return indices
 
     def _base_dates_to_indices(
@@ -672,7 +673,6 @@ class Dataset(ABC, Sized):
 
         result = {}
         for k, v in self.variables_metadata.items():
-
             # TODO: Once all datasets are updated, we can remove this
             v = v.copy()
             if k in constants:
@@ -895,13 +895,20 @@ class Dataset(ABC, Sized):
     def empty_item(self) -> NDArray[Any]:
         return np.zeros((*self.shape[1:-1], 0), dtype=self.dtype)
 
+    def _read_into(self, index: TupleIndex, out: NDArray[Any]) -> None:
+        """Write ``self[index]`` into ``out``. Subclasses can override it to skip the intermediate array."""
+        data = self[index]
+        if data.shape != out.shape:
+            raise ValueError(f"{self}: shape of {index} is {data.shape}, expected {out.shape}")
+        out[...] = data
+
     def _check(self) -> None:
         """Check for overridden private methods in the dataset."""
         common = Dataset.__dict__.keys() & self.__class__.__dict__.keys()
         overriden = [m for m in common if Dataset.__dict__[m] is not self.__class__.__dict__[m]]
 
         # Methods intentionally exposed as subclass hooks.
-        allowed_overrides = {"_abc_impl", "_dates_to_indices", "_frequency_to_indices"}
+        allowed_overrides = {"_abc_impl", "_dates_to_indices", "_frequency_to_indices", "_read_into"}
 
         for n in overriden:
             if n.startswith("_") and not n.startswith("__") and n not in allowed_overrides:

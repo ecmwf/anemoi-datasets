@@ -1,0 +1,15 @@
+accumulate:
+  period: 6h
+  from:
+    base_dates: {times: ["00:00", "12:00"]}
+    steps: {start: 1h, end: 90h, frequency: 1h}
+    accumulation: from-zero
+  source:
+    mars:
+      expver: "0001"
+      class: od
+      stream: oper
+      type: fc
+      grid: 20./20.
+      levtype: sfc
+      param: [tp, cp]
