@@ -88,6 +88,11 @@ class Forwards(Dataset):
         return self.forward.resolution
 
     @property
+    def layout(self) -> str | None:
+        """Returns the layout of the forward dataset."""
+        return self.forward.layout
+
+    @property
     def field_shape(self) -> Shape:
         """Returns the field shape of the forward dataset."""
         return self.forward.field_shape
