@@ -1403,7 +1403,7 @@ def load_tabular_dataset(
     epochs = _daily_epochs(manifest["first_date"], manifest["last_date"])
     collector = StatisticsCollector(
         variables_names=variables_names,
-        filter=recipe.statistics.statistics_filter(epochs),
+        filter=recipe.statistics.tabular_statistics_filter(epochs, manifest["last_date"]),
     )
 
     ranges_path = _part_ranges_path(work_dir, part_index)
