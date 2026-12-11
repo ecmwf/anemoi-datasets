@@ -35,13 +35,13 @@ class DOPZarrSource(Source):
         **kwargs,
     ):
 
-        import zarr
+        from anemoi.datasets.compat import zarr_open
 
         super().__init__(context, *args, **kwargs)
 
         self.path = path
         self.columns = columns
-        self.store = zarr.open(self.path, mode="r")
+        self.store = zarr_open(self.path, "r")
         self.dates = self.store["dates"]
         self.data = self.store["data"]
 
@@ -117,9 +117,9 @@ class DOPZarrSource(Source):
         LOG.info(f"First date in slice: {date_slice[0][0]}, last date in slice: {date_slice[-1][0]}")
         LOG.info(f"Requested date range: {dates.start_range} to {dates.end_range}")
 
-        assert date_slice[0][0] >= np.datetime64(
-            dates.start_range
-        ), "First date in slice is before requested start date"
+        assert date_slice[0][0] >= np.datetime64(dates.start_range), (
+            "First date in slice is before requested start date"
+        )
         assert date_slice[-1][0] <= np.datetime64(dates.end_range), "Last date in slice is after requested end date"
 
         start = time.time()

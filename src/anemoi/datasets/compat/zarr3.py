@@ -10,12 +10,14 @@
 
 import logging
 
+import numcodecs
+import numpy as np
 import zarr
+from zarr.core.buffer import default_buffer_prototype
 
 LOG = logging.getLogger(__name__)
 
 ZarrFileNotFoundError = FileNotFoundError
-zarr_append_mode = "a"
 
 
 class S3Store(zarr.storage.ObjectStore):
@@ -39,28 +41,9 @@ def HTTPStore(url: str) -> zarr.storage.FsspecStore:
 
 DebugStore = zarr.storage.LoggingStore
 
+DirectoryStore = zarr.storage.LocalStore
 
-LocalStore = zarr.storage.LocalStore
-
-
-def nested_store(path: str) -> str:
-    """Return a store that writes chunk keys in a nested directory layout.
-
-    The zarr3 format already nests chunk keys (``c/0/0``), and the layout is
-    chosen per array via ``chunk_key_encoding`` rather than by the store, so
-    the path is returned unchanged.
-
-    Parameters
-    ----------
-    path : str
-        Path to the store.
-
-    Returns
-    -------
-    str
-        The path, unchanged.
-    """
-    return path
+ZipStore = zarr.storage.ZipStore
 
 
 def lru_store_cache(store: "str | zarr.abc.store.Store", max_size: int) -> "zarr.abc.store.Store":
@@ -91,12 +74,37 @@ def lru_store_cache(store: "str | zarr.abc.store.Store", max_size: int) -> "zarr
         return store
 
     if isinstance(store, str):
-        store = LocalStore(store)
+        store = DirectoryStore(store)
 
     return CacheStore(store, cache_store=zarr.storage.MemoryStore(), max_size=max_size)
 
 
-def blosc_compressor(cname: str = "zstd", clevel: int = 3, shuffle: int = 2) -> "zarr.abc.codec.Codec":
+def zarr_format_kwargs(zarr_format: int) -> dict:
+    """Return the keyword arguments selecting the on-disk format of a new zarr store.
+
+    Parameters
+    ----------
+    zarr_format : int
+        The Zarr format to write (2 or 3).
+
+    Returns
+    -------
+    dict
+        The keyword arguments to pass to ``zarr.open_group``.
+    """
+    if zarr_format not in (2, 3):
+        raise ValueError(f"Unsupported zarr_format={zarr_format}, expected 2 or 3")
+    return {"zarr_format": zarr_format}
+
+
+def get_zarr_format(node: zarr.Group | zarr.Array) -> int:
+    """Return the Zarr format of a group or array."""
+    return node.metadata.zarr_format
+
+
+def blosc_compressor(
+    cname: str = "zstd", clevel: int = 3, shuffle: int = 2, *, zarr_format: int
+) -> "zarr.abc.codec.Codec | numcodecs.abc.Codec":
     """Return a Blosc compressor for zarr3.
 
     Parameters
@@ -107,13 +115,25 @@ def blosc_compressor(cname: str = "zstd", clevel: int = 3, shuffle: int = 2) -> 
         The compression level.
     shuffle : int
         The shuffle mode (0=none, 1=byte, 2=bit).
+    zarr_format : int
+        The Zarr format of the array the compressor is used for.
 
     Returns
     -------
-    zarr.abc.codec.Codec
-        The Blosc compressor codec.
+    zarr.abc.codec.Codec | numcodecs.abc.Codec
+        The Blosc compressor codec. Zarr format 2 arrays only accept numcodecs codecs.
     """
+    zarr_format_kwargs(zarr_format)
+
+    if zarr_format == 2:
+        return numcodecs.Blosc(cname=cname, clevel=clevel, shuffle=shuffle)
+
     from zarr.codecs import BloscCodec
 
     shuffle_names = {0: "noshuffle", 1: "shuffle", 2: "bitshuffle"}
     return BloscCodec(cname=cname, clevel=clevel, shuffle=shuffle_names[shuffle])
+
+
+def read_into(array: zarr.Array, selection: tuple, out: np.ndarray) -> None:
+    """Read a basic selection of a zarr array straight into ``out``, which may be a strided view."""
+    array.get_basic_selection(selection, out=default_buffer_prototype().nd_buffer.from_numpy_array(out))

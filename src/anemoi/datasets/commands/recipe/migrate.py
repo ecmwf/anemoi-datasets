@@ -60,7 +60,7 @@ def migrate_accumulations(config):
             values = dict(config["accumulations"])
             if "accumulation_period" not in values:
                 LOG.warning(
-                    "No 'accumulation_period' specified in accumulations source — " "using default value of 6 hours."
+                    "No 'accumulation_period' specified in accumulations source — using default value of 6 hours."
                 )
             accumulation_period = values.pop("accumulation_period", 6)
             if "step" in values:
@@ -189,6 +189,19 @@ def migrate_group_by(config: dict) -> dict:
         config.setdefault("build", {})
         config["build"] = config["build"].copy()
         config["build"].setdefault("group_by", group_by)
+
+    return config
+
+
+def migrate_output_format(config: dict) -> dict:
+    """Move a layout given as the legacy ``output.format`` to ``output.layout``."""
+    output = config.get("output", {})
+    layout = output.get("format")
+    if layout in ("gridded", "tabular", "trajectories") and output.get("layout", layout) == layout:
+        config = config.copy()
+        config["output"] = output.copy()
+        del config["output"]["format"]
+        config["output"]["layout"] = layout
 
     return config
 
@@ -587,6 +600,7 @@ def migrate(config: dict) -> dict:
     config = migrate_accumulate(config)
     config = migrate_allow_nans(config)
     config = migrate_group_by(config)
+    config = migrate_output_format(config)
     config = remove_useless_common_block(config)
     return config
 

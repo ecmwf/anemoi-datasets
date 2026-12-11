@@ -17,6 +17,7 @@ import zarr
 from anemoi.utils.dates import frequency_to_timedelta
 from earthkit.data.utils.dates import to_datetime
 
+from anemoi.datasets.compat import zarr_open
 from anemoi.datasets.usage.misc import as_first_date
 from anemoi.datasets.usage.misc import as_last_date
 
@@ -65,7 +66,7 @@ class WindowView:
             The window specification.
         """
         # Open the zarr group if a path is provided
-        self.store = store if isinstance(store, zarr.Group) else zarr.open(store, mode="r")
+        self.store = store if isinstance(store, zarr.Group) else zarr_open(store, "r")
 
         # Use provided date_indexing or create a new one for indexing
         self.date_indexing = create_date_indexing(store.attrs["date_indexing"], self.store)
@@ -193,35 +194,42 @@ class WindowView:
     @property
     def _len(self) -> int:
 
-        # Compute the number of windows in the view
-        # TODO: review that logic
+        # Compute the number of windows in the view: one per date
+        # start_date + i * frequency, up to the first one at or after end_date,
+        # so that the last window covers end_date when it is not on the grid.
 
-        last_index = (self.end_date - self.start_date) // self.frequency
-        while self.start_date + last_index * self.frequency <= self.end_date:
-            last_index += 1
+        if self.end_date < self.start_date:
+            return 0
 
-        return last_index + 1
+        # Ceiling division of timedeltas
+        return -((self.start_date - self.end_date) // self.frequency) + 1
 
     def __getitem__(self, index: Any) -> np.ndarray:
-        """Retrieve the data for the specified window index, applying window boundaries and filtering.
+        """Retrieve the data for the specified window or windows, applying window boundaries and filtering.
 
         Parameters
         ----------
         index : Any
-            The window index to retrieve.
+            The window to retrieve: an integer, a slice (with any step), a list or 1-D array of
+            integers, or a tuple whose first entry is one of these and whose other entries select
+            columns.
 
         Returns
         -------
         np.ndarray
-            The filtered data array for the specified window.
+            The filtered data for the selected windows. Several windows are joined one after the
+            other, in the order they were asked for.
         """
 
         match index:
-            case int():
-                return self._getitem_int(index)
+            case int() | np.integer():
+                return self._getitem_int(int(index))
 
             case slice():
-                return self._getitem_slice(index)
+                return self._getitem_windows(range(*index.indices(self._len)), index)
+
+            case list() | np.ndarray():
+                return self._getitem_windows(self._as_window_indices(index), index)
 
             case tuple():
                 return self._getitem_tuple(index)
@@ -229,10 +237,17 @@ class WindowView:
             case _:
                 raise TypeError(f"WindowView: invalid index type: {type(index)}")
 
+    @staticmethod
+    def _as_window_indices(index: list | np.ndarray) -> list[int]:
+        indices = np.asarray(index)
+        if indices.ndim != 1 or (indices.size and not np.issubdtype(indices.dtype, np.integer)):
+            raise TypeError(f"WindowView: window indices must be a 1-D sequence of integers, got {index!r}")
+        return [int(i) for i in indices]
+
     def _slice(self, index: int) -> np.ndarray:
         assert isinstance(index, int)
         if index < 0:
-            index = self._len - index
+            index = self._len + index
 
         if not 0 <= index < self._len:
             raise IndexError(f"Index {index} out of range (len={self._len})")
@@ -318,14 +333,11 @@ class WindowView:
 
         return annotate(values, range_slice)
 
-    def _getitem_slice(self, index: slice) -> np.ndarray:
-        start, stop, step = index.indices(self._len)
-        if step != 1:
-            raise ValueError("WindowView: slicing with step is not supported")
-
-        arrays = []
-        for idx in range(start, stop):
-            arrays.append(self.__getitem__(idx))
+    def _getitem_windows(self, indices: range | list[int], index: slice | list | np.ndarray) -> np.ndarray:
+        """Read each window in ``indices`` and join them one after the other."""
+        arrays = [self._getitem_int(idx) for idx in indices]
+        if not arrays:
+            raise IndexError(f"WindowView: {index!r} selects no windows (len={self._len})")
 
         return AnnotatedNDArray(
             np.concatenate(arrays, axis=0),

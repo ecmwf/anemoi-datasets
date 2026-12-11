@@ -8,9 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 import datetime
-import glob
 import logging
-import os
 from functools import cached_property
 from typing import Any
 
@@ -24,6 +22,7 @@ from anemoi.utils.dates import frequency_to_timedelta
 from anemoi.datasets.buffering import ChunkAlignedWriteBuffer
 from anemoi.datasets.create.ensembles import ENSEMBLE_KEY
 from anemoi.datasets.create.ensembles import ensemble_member
+from anemoi.datasets.compat import get_zarr_format
 from anemoi.datasets.create.recipe.dates import TrajectoryDates
 from anemoi.datasets.dates.groups import TrajectoryGroups
 
@@ -36,7 +35,6 @@ LOG = logging.getLogger(__name__)
 
 
 class TrajectoryGriddedCreator(GriddedCreator):
-
     @cached_property
     def groups(self) -> TrajectoryGroups:
         """Return the date groups for the trajectories dataset.
@@ -169,6 +167,7 @@ class TrajectoryGriddedCreator(GriddedCreator):
             shape=shape,
             dimensions=("time", "variable", "ensemble", "step", "cell"),
             fill_value=np.nan,
+            compressors=self.recipe.output.get_compressors(get_zarr_format(dataset.store)),
         )
 
         dataset.add_array(name="base_dates", data=np.array(base_dates, "<M8[s]"), dimensions=("time",))
@@ -229,9 +228,9 @@ class TrajectoryGriddedCreator(GriddedCreator):
         all_basetimes = dataset.base_dates  # numpy datetime64[s] – authoritative
         all_steps = dataset.steps  # numpy timedelta64  – authoritative
 
-        assert np.array_equal(
-            np.array(base_dates_from_provider, dtype="datetime64[s]"), all_basetimes
-        ), "provider.factorise() base_dates do not match dataset.base_dates"
+        assert np.array_equal(np.array(base_dates_from_provider, dtype="datetime64[s]"), all_basetimes), (
+            "provider.factorise() base_dates do not match dataset.base_dates"
+        )
         assert np.array_equal(steps_from_provider, all_steps), "provider.factorise() steps do not match dataset.steps"
 
         # Coverage guard (mirrors the gridded creator's ``check_shape``): the
@@ -336,19 +335,6 @@ class TrajectoryGriddedCreator(GriddedCreator):
     def context(self):
         return TrajectoryGriddedContext(self.recipe)
 
-    def group_shapes(self) -> list[tuple[int, ...]]:
-        """Return the shape of each group's footprint in the data array.
-
-        Each entry is ``(n_base_dates, n_steps)``.  The first element is
-        used by ``group_to_range`` to index axis 0.
-        """
-        shapes = []
-        for g in self.groups:
-            n_base_dates = len(set(bt for _, bt in g))
-            n_steps = len(set(vt - bt for vt, bt in g)) if len(g) > 0 else 0
-            shapes.append((n_base_dates, n_steps))
-        return shapes
-
     def _tendencies_to_compute(self, dataset: Dataset) -> dict[str, int]:
         """Return ``{name: step_delta}`` for the tendencies to compute.
 
@@ -396,101 +382,17 @@ class TrajectoryGriddedCreator(GriddedCreator):
 
         return tendencies
 
-    @cached_property
-    def _groups_list(self) -> list[Any]:
-        """Materialise the date groups once so ``load_done`` can index into them.
+    def _compute_partial_statistics(self, dataset: Dataset, start: int, end: int) -> TrajectoryStatisticsCollector:
+        """Collect the statistics of the rows ``[start, end)`` of axis 0.
 
-        The list is small (one entry per group) and the groups are cheap to
-        build, so caching avoids re-iterating the provider for every group.
+        Called by ``finalise`` (in one process, or once per ``finalise --load --parts``).
+        Each chunk of rows is read one step at a time (the output chunking is one
+        ``(base_date, step)`` pair per chunk), so only a few chunks are ever resident:
+        a whole row is ``n_steps`` chunks and would not fit in memory at high
+        resolution. Trajectory tendencies are taken along the step axis, inside each
+        row, so no warm-up rows are needed before ``start``. Missing base dates are
+        NaN rows, which the collector skips.
         """
-        return list(self.groups)
-
-    def _group_row_indices(self, dataset: Dataset, group: int) -> "np.ndarray":
-        """Return the axis-0 rows that group ``group`` was written to.
-
-        A trajectory group carries every ``(basetime, step)`` pair of a set of
-        base dates. ``load_result`` writes each trajectory at the position of its
-        base date in ``dataset.base_dates``, so the group's rows are the array
-        positions of its (sorted, unique) base dates. These are generally *not*
-        contiguous -- missing base-date slots and non-contiguous groupings such
-        as ``MMDD`` scatter them across the axis -- which is why the statistics
-        must record them explicitly rather than rely on ``group_to_range``.
-        """
-        basetimes = sorted({bt for _, bt in self._groups_list[group]})
-        wanted = np.array([np.datetime64(bt, "s") for bt in basetimes])
-        all_basetimes = np.asarray(dataset.base_dates)
-        return np.searchsorted(all_basetimes, wanted)
-
-    def load_done(self, dataset: Dataset, group: int) -> None:
-        """Compute this group's statistics after it has been loaded.
-
-        Mirrors the gridded creator, but collects over the group's actual
-        (possibly scattered) rows and records their indices in the precomputed
-        file, so finalisation is a plain merge (see
-        :meth:`TrajectoryStatisticsCollector.load_precomputed`).
-        """
-        if self.parts is None:
-            # Statistics for a single full-dataset load are computed once, at the
-            # end, by ``compute_and_store_statistics``.
-            return
-
-        os.makedirs(self.work_dir, exist_ok=True)
-
-        indices = self._group_row_indices(dataset, group)
-
-        LOG.info(f"Computing statistics for group {group} ({len(indices)} rows)")
-
-        collector = self._compute_partial_statistics_indices(dataset, indices)
-
-        start = int(indices.min()) if len(indices) else 0
-        end = int(indices.max()) + 1 if len(indices) else 0
-        collector.serialise(
-            os.path.join(self.work_dir, f"statistics_{group:06d}-{start:09d}-{end:09d}.pkl"),
-            group=group,
-            start=start,
-            end=end,
-            indices=indices,
-        )
-
-    def _compute_partial_statistics_indices(self, dataset: Dataset, indices) -> TrajectoryStatisticsCollector:
-        """Collect statistics over an explicit set of axis-0 rows.
-
-        Each row is read one step at a time (the output chunking is one
-        ``(base_date, step)`` pair per chunk), so only a sliding window of a
-        few chunks is ever resident — a whole row is ``n_steps`` chunks and
-        would not fit in memory at high resolution — while supporting the
-        scattered row layout of trajectory groups.
-        """
-        base_dates = dataset.base_dates
-        steps = dataset.steps
-
-        filter = self.recipe.statistics.trajectory_statistics_filter(base_dates, steps)
-
-        # The constants check only needs to retain a reference trajectory when
-        # a second kept trajectory will be compared against it.
-        kept_rows = int(np.sum(filter.mask(base_dates[indices]))) if filter is not None else len(indices)
-
-        collector = TrajectoryStatisticsCollector(
-            variables_names=self.variables_names,
-            filter=filter,
-            tendencies=self._tendencies_to_compute(dataset),
-            constants_reference=kept_rows > 1,
-        )
-
-        data = dataset.data
-        n_steps = len(steps)
-
-        for i in tqdm.tqdm(indices):
-            i = int(i)
-
-            def read_step(s: int, i: int = i):
-                return data[i : i + 1, :, :, s : s + 1, :]
-
-            collector.collect_by_steps(read_step, n_steps, base_dates[i : i + 1])
-
-        return collector
-
-    def _compute_partial_statistics(self, dataset: Dataset, start, end) -> TrajectoryStatisticsCollector:
         base_dates = dataset.base_dates
         steps = dataset.steps
 
@@ -504,7 +406,6 @@ class TrajectoryGriddedCreator(GriddedCreator):
             constants_reference=kept_rows > 1,
         )
 
-        # Read one step chunk at a time (see _compute_partial_statistics_indices).
         data = dataset.data
         n_steps = len(steps)
         chunk_size = data.chunks[0]
@@ -519,15 +420,5 @@ class TrajectoryGriddedCreator(GriddedCreator):
 
         return collector
 
-    def compute_and_store_statistics(self, dataset: Dataset) -> None:
-        if os.path.exists(self.work_dir):
-            precomputed = list(glob.glob(os.path.join(self.work_dir, "statistics_*.pkl")))
-            if precomputed:
-                LOG.info(f"Loading precomputed statistics from {self.work_dir} ({len(precomputed):,} files)")
-                collector = TrajectoryStatisticsCollector.load_precomputed(dataset, precomputed)
-                collector.add_to_dataset(dataset)
-                return
-
-        LOG.info("Computing statistics for the full trajectory dataset")
-        collector = self._compute_partial_statistics(dataset, 0, dataset.data.shape[0])
-        collector.add_to_dataset(dataset)
+    def _statistics_collector_class(self) -> type:
+        return TrajectoryStatisticsCollector
