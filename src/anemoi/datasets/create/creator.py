@@ -216,6 +216,10 @@ class Creator(ABC):
     # Main loading loop
     ######################################################
 
+    def load_context(self, dataset: Dataset):
+        """Return a fresh Context for loading a group into ``dataset``."""
+        return self.context()
+
     def task_load(self) -> None:
         """Load data into the dataset, processing each group as required."""
         dataset = Dataset(self.path, update=True)
@@ -232,7 +236,7 @@ class Creator(ABC):
                 LOG.info(f" -> Skipping {i} total={total} (already done)")
                 continue
 
-            result = self.input.select(self.context(), argument=group)
+            result = self.input.select(self.load_context(dataset), argument=group)
 
             # There are several groups. There is one result to load for each group.
             self.load_result(result, dataset)

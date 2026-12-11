@@ -229,8 +229,19 @@ class Version:
     @property
     def shape(self) -> tuple | None:
         """Get the shape of the dataset."""
+        if self.dataset is not None and hasattr(self.dataset, "shape"):
+            return self.dataset.shape
         if self.data and hasattr(self.data, "shape"):
             return self.data.shape
+
+    @property
+    def static_data(self) -> Any:
+        """Get the nested static/data array if present."""
+        if isinstance(self.zarr, zarr.Group) and "static" in self.zarr:
+            static_group = self.zarr["static"]
+            if isinstance(static_group, zarr.Group) and "data" in static_group:
+                return static_group["data"]
+        return None
 
     @property
     def n_missing_dates(self) -> int | None:
@@ -243,7 +254,11 @@ class Version:
     def uncompressed_data_size(self) -> int | None:
         """Get the uncompressed data size of the dataset."""
         if self.data and hasattr(self.data, "dtype") and hasattr(self.data, "size"):
-            return self.data.dtype.itemsize * self.data.size
+            total = self.data.dtype.itemsize * self.data.size
+            static = self.static_data
+            if static is not None and hasattr(static, "dtype") and hasattr(static, "size"):
+                total += static.dtype.itemsize * static.size
+            return total
 
     def info(self, detailed: bool, size: bool) -> None:
         """Print detailed information about the dataset.
@@ -313,6 +328,10 @@ class Version:
         if self.uncompressed_data_size:
             shape_str += f" ({bytes(self.uncompressed_data_size)})"
         print(shape_str)
+        if self.static_data is not None:
+            static_vars = self.zarr["static"].attrs.get("variables", [])
+            static_shape = " × ".join([f"{s:,}" for s in self.static_data.shape])
+            print(f"🪨 Static     : {', '.join(static_vars)} ({static_shape})")
         self.print_sizes(size)
         print()
 
@@ -732,16 +751,22 @@ class Version0_6(Version):
     @property
     def name_to_index(self) -> dict[str, int]:
         """Get a mapping of variable names to their indices."""
+        if self.dataset is not None:
+            return self.dataset.name_to_index
         return {n: i for i, n in enumerate(self.metadata["variables"])}
 
     @property
     def variables(self) -> list[str]:
         """Get the list of variables in the dataset."""
+        if self.dataset is not None:
+            return self.dataset.variables
         return self.metadata["variables"]
 
     @property
     def variables_metadata(self) -> dict:
         """Get the metadata for the variables."""
+        if self.dataset is not None:
+            return self.dataset.variables_metadata
         return self.metadata.get("variables_metadata", {})
 
 
