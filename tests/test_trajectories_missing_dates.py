@@ -460,11 +460,11 @@ class TestTrajectoryPrecomputedStatistics:
 
 
 # ---------------------------------------------------------------------------
-# End-to-end: real creator code (both statistics branches) on scattered MMDD
+# End-to-end: real creator code (both finalise branches) on scattered MMDD
 # groups with missing base-date slots. Only the data *loading* is bypassed --
-# the zarr is pre-populated -- so load_done / _group_row_indices /
-# _compute_partial_statistics{,_indices} / serialise / load_precomputed are all
-# the production paths.
+# the zarr is pre-populated -- so finalise_prepare / finalise_load /
+# _compute_partial_statistics / serialise / load_precomputed are all the
+# production paths.
 # ---------------------------------------------------------------------------
 
 
@@ -538,10 +538,16 @@ class TestTrajectoryStatisticsEndToEnd:
         ds.update_metadata(variables=["v0"], missing_dates=[str(bd_np[i]) for i in missing_idx])
 
         wd = os.path.join(str(tmp_path), "wd")
-        creator = TrajectoryGriddedCreator(recipe=recipe, path=zpath, parts="1/1", work_dir=wd)
+        creator = TrajectoryGriddedCreator(recipe=recipe, path=zpath, parts=None, work_dir=wd)
         return creator, zpath, wd, missing_idx
 
-    def test_split_branch_matches_full_compute(self, tmp_path):
+    @pytest.mark.parametrize("n_parts", [1, 3, 7])
+    def test_parallel_finalise_matches_full_compute(self, tmp_path, n_parts):
+        """``finalise --load --parts i/n`` then the merge gives the full-dataset statistics.
+
+        The parts are contiguous row ranges, so they straddle the scattered
+        ``MMDD`` groups and include missing (NaN) rows.
+        """
         import glob
         import os
 
@@ -551,20 +557,20 @@ class TestTrajectoryStatisticsEndToEnd:
         creator, zpath, wd, missing_idx = self._build(tmp_path)
         dataset = Dataset(zpath, update=True)
 
-        # Sanity: groups are scattered along axis 0 (the root cause of the bug).
+        # Sanity: groups are scattered along axis 0.
         assert len(creator.groups) == 5
-        idx0 = creator._group_row_indices(dataset, 0)
-        assert idx0.tolist() == [0, 366]  # 2020-01-01 and 2021-01-01, one year apart
 
-        # No-parts branch: full-dataset compute (reads every row, NaN skipped).
+        # Single-process finalise: full-dataset compute (reads every row, NaN skipped).
         reference = creator._compute_partial_statistics(dataset, 0, dataset.data.shape[0])
 
-        # Parts branch: real ``load_done`` per group writes one pickle each ...
-        for g in range(len(creator.groups)):
-            creator.load_done(dataset, g)
-        paths = sorted(glob.glob(os.path.join(wd, "statistics_*.pkl")))
-        assert len(paths) == 5
-        # ... and finalisation merges them.
+        # Parallel finalise: one pickle per part ...
+        creator.finalise_prepare(dataset)
+        for i in range(1, n_parts + 1):
+            creator.parts = f"{i}/{n_parts}"
+            creator.finalise_load(dataset)
+        paths = sorted(glob.glob(os.path.join(wd, "statistics_part_*.pkl")))
+        assert len(paths) == n_parts
+        # ... merged by the tidy stage.
         merged = TrajectoryStatisticsCollector.load_precomputed(dataset, paths)
 
         got = merged.statistics()
@@ -574,20 +580,47 @@ class TestTrajectoryStatisticsEndToEnd:
             np.testing.assert_allclose(got[key], expected[key], rtol=1e-9, atol=1e-9, err_msg=key)
         assert any(k.startswith("statistics_tendencies_6h_") for k in got)
 
-    def test_no_parts_branch_writes_no_pickles(self, tmp_path):
-        import glob
+    def test_contiguous_and_scattered_parts_merge(self, tmp_path):
+        """A contiguous part (no ``indices``) and scattered ones can be merged together."""
         import os
 
         from anemoi.datasets.create.dataset import Dataset
+        from anemoi.datasets.create.statistics import TrajectoryStatisticsCollector
 
-        creator, zpath, wd, _ = self._build(tmp_path)
-        creator.parts = None  # single full-dataset load -> statistics at finalise only
+        creator, zpath, wd, missing_idx = self._build(tmp_path)
         dataset = Dataset(zpath, update=True)
+        n = dataset.data.shape[0]
+        os.makedirs(wd, exist_ok=True)
 
-        for g in range(len(creator.groups)):
-            creator.load_done(dataset, g)
+        reference = creator._compute_partial_statistics(dataset, 0, n)
 
-        assert glob.glob(os.path.join(wd, "statistics_*.pkl")) == []
+        # Part 0: rows [0, 366) as a contiguous range; part 1: the non-missing rows after, listed.
+        first = creator._compute_partial_statistics(dataset, 0, 366)
+        p0 = os.path.join(wd, "p0.pkl")
+        first.serialise(p0, group=0, start=0, end=366)
+
+        rest = [i for i in range(366, n) if i not in set(missing_idx)]
+        second = TrajectoryStatisticsCollector(
+            variables_names=creator.variables_names,
+            filter=creator.recipe.statistics.trajectory_statistics_filter(dataset.base_dates, dataset.steps),
+            tendencies=creator._tendencies_to_compute(dataset),
+        )
+        for i in rest:
+            second.collect(dataset.data[i : i + 1], dataset.base_dates[i : i + 1])
+        p1 = os.path.join(wd, "p1.pkl")
+        second.serialise(p1, group=1, start=min(rest), end=max(rest) + 1, indices=np.array(rest, dtype=np.int64))
+
+        merged = TrajectoryStatisticsCollector.load_precomputed(dataset, [p0, p1])
+        got, expected = merged.statistics(), reference.statistics()
+        assert set(got) == set(expected)
+        for key in expected:
+            np.testing.assert_allclose(got[key], expected[key], rtol=1e-9, atol=1e-9, err_msg=key)
+
+        # Overlap: the same rows twice is rejected.
+        p2 = os.path.join(wd, "p2.pkl")
+        second.serialise(p2, group=1, start=0, end=n)
+        with pytest.raises(ValueError, match="more than one group"):
+            TrajectoryStatisticsCollector.load_precomputed(dataset, [p0, p2])
 
 
 # ---------------------------------------------------------------------------

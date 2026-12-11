@@ -27,6 +27,7 @@ from anemoi.datasets.compat.codecs import zarr3_spec
 from anemoi.datasets.create.recipe import Recipe
 from anemoi.datasets.create.recipe.output import GriddedOutput
 from anemoi.datasets.create.recipe.output import TabularOutput
+from anemoi.datasets.create.recipe.output import TrajectoriesOutput
 from anemoi.datasets.create.tasks import run_task
 
 
@@ -194,6 +195,25 @@ def test_compressors_validation(format):
     if format == "zarr3":
         output = GriddedOutput(format=format, compressors=[{"name": "zstd"}, {"name": "crc32c"}])
         assert len(output.get_compressors(3)) == 2
+
+
+@pytest.mark.parametrize("format", FORMATS)
+def test_trajectories_output_takes_compressors(format):
+    """``output.compressors`` also applies to the trajectories layout, with the same default."""
+    zarr_format = int(format[-1])
+
+    gridded = GriddedOutput(format=format).get_compressors(zarr_format)
+    trajectories = TrajectoriesOutput(format=format).get_compressors(zarr_format)
+    assert repr(trajectories) == repr(gridded)
+
+    chosen = TrajectoriesOutput(format=format, compressors=[BLOSC_ZSTD]).get_compressors(zarr_format)
+    if zarr_format == 2:
+        assert chosen == numcodecs.Blosc(cname="zstd", clevel=3, shuffle=2)
+    else:
+        assert len(chosen) == 1
+
+    with pytest.raises(ValidationError):
+        TrajectoriesOutput(format=format, compressors=[{"name": "not-a-codec"}])
 
 
 def _write_grib(path: str) -> None:
