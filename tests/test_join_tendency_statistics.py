@@ -17,9 +17,7 @@ import datetime
 
 import numpy as np
 import pytest
-from test_trajectories_mix import make_gridded_zarr
-from test_trajectories_mix import with_tendencies
-from test_trajectories_mix import without_tendencies
+from test_trajectories_mix import make_gridded_zarr, with_tendencies, without_tendencies
 
 from anemoi.datasets import open_dataset
 from anemoi.datasets.usage.store import ZarrStore
