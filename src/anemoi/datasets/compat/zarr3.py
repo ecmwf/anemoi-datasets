@@ -7,6 +7,9 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
+import os
+import threading
+import zipfile
 
 import numcodecs
 import numpy as np
@@ -39,7 +42,38 @@ DebugStore = zarr.storage.LoggingStore
 
 DirectoryStore = zarr.storage.LocalStore
 
-ZipStore = zarr.storage.ZipStore
+
+class ZipStore(zarr.storage.ZipStore):
+    """A ZipStore that can be read from processes forked after it was opened.
+
+    ``zipfile.ZipFile`` reads by seeking and then reading on a single file
+    descriptor. A process forked after the store was opened, for example a
+    PyTorch DataLoader worker that receives the dataset, inherits that
+    descriptor and shares its file offset with its parent and siblings. Their
+    reads then interleave and fail with ``zipfile.BadZipFile`` ("Overlapped
+    entries", or a file name that differs from the directory) or return wrong
+    bytes. For a read-only store opened from a path, the archive is therefore
+    reopened the first time a forked process uses it.
+    """
+
+    @property
+    def _zf(self) -> zipfile.ZipFile:
+        """The open archive, reopened if this process did not open it."""
+        try:
+            zf = self.__dict__["_zf"]
+        except KeyError:
+            raise AttributeError("_zf") from None
+        if self.read_only and self.path is not None and self.__dict__.get("_pid") != os.getpid():
+            self._lock = threading.RLock()
+            self._zf = zf = zipfile.ZipFile(
+                self.path, mode="r", compression=self.compression, allowZip64=self.allowZip64
+            )
+        return zf
+
+    @_zf.setter
+    def _zf(self, value: zipfile.ZipFile) -> None:
+        self.__dict__["_zf"] = value
+        self.__dict__["_pid"] = os.getpid()
 
 
 def LRUStoreCache(store: zarr.abc.store.Store, max_size: int | None) -> zarr.storage.WrapperStore:

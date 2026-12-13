@@ -16,20 +16,17 @@ import numpy as np
 from anemoi.utils.dates import frequency_to_timedelta
 from numpy.typing import NDArray
 
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import FullIndex
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.dataset import TupleIndex
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import debug_indexing
+from anemoi.datasets.usage.dataset import Dataset, FullIndex, Shape, TupleIndex
+from anemoi.datasets.usage.debug import Node, debug_indexing
 from anemoi.datasets.usage.forwards import Combined
-from anemoi.datasets.usage.gridded.indexing import apply_index_to_slices_changes
-from anemoi.datasets.usage.gridded.indexing import expand_list_indexing
-from anemoi.datasets.usage.gridded.indexing import index_to_slices
-from anemoi.datasets.usage.gridded.indexing import length_to_slices
-from anemoi.datasets.usage.gridded.indexing import update_tuple
-from anemoi.datasets.usage.misc import _auto_adjust
-from anemoi.datasets.usage.misc import _open
+from anemoi.datasets.usage.gridded.indexing import (
+    apply_index_to_slices_changes,
+    expand_list_indexing,
+    index_to_slices,
+    length_to_slices,
+    update_tuple,
+)
+from anemoi.datasets.usage.misc import _auto_adjust, _open
 from anemoi.datasets.usage.options import Options
 
 LOG = logging.getLogger(__name__)
@@ -255,7 +252,26 @@ class Concat(ConcatMixin, Combined):
         """
         return {}
 
-    def project(self, projection):
+    def project(self, projection) -> Any:
+        """Fan the projection out into every concatenated period.
+
+        A ``concat`` combines datasets holding the *same variables* over
+        consecutive date ranges. Unlike :meth:`GivenAxis.project`, the
+        projection is deliberately **not** shifted along the date axis:
+        each period is asked for the full variable selection, so the
+        origins reported for a variable cover every period it comes from
+        (a variable may have a different provenance per period).
+
+        Parameters
+        ----------
+        projection : ProjectionBase
+            The projection, in the concatenated dataset's coordinates.
+
+        Returns
+        -------
+        ProjectionBase
+            The resolved projections of all periods.
+        """
         result = []
 
         for dataset in self.datasets:

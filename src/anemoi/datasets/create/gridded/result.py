@@ -14,22 +14,17 @@ import math
 import time
 from collections import defaultdict
 from functools import cached_property
-from typing import Any
-from typing import DefaultDict
+from typing import Any, DefaultDict
 
 import numpy as np
 from anemoi.transform.fields import new_fieldlist_from_list
-from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
-from anemoi.transform.metadata import component_value_to_mars
-from anemoi.transform.metadata import mars_value_to_component
+from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE, component_value_to_mars, mars_value_to_component
 from anemoi.utils.dates import as_timedelta
-from anemoi.utils.humanize import seconds_to_human
-from anemoi.utils.humanize import shorten_list
+from anemoi.utils.humanize import seconds_to_human, shorten_list
 from earthkit.data.core.order import build_remapping
 from earthkit.data.field.grib.vertical import GribVerticalBuilder
 
-from anemoi.datasets.create.flavour import FLAVOUR_LEVEL_LABEL
-from anemoi.datasets.create.flavour import FLAVOUR_LEVTYPE_LABEL
+from anemoi.datasets.create.flavour import FLAVOUR_LEVEL_LABEL, FLAVOUR_LEVTYPE_LABEL
 from anemoi.datasets.create.input.result import Result
 from anemoi.datasets.create.recipe.build import NAME_LEVEL_LABEL
 

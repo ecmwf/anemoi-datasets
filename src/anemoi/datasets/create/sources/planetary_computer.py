@@ -19,8 +19,7 @@ import pystac_client
 from anemoi.datasets.create.types import DateList
 
 from . import source_registry
-from .xarray import XarraySourceBase
-from .xarray import load_one
+from .xarray import XarraySourceBase, load_one
 
 _MEDIA_TYPE_XR_ENGINES = {
     "application/vnd+zarr": "zarr",

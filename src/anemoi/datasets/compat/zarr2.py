@@ -9,6 +9,8 @@
 
 import os
 import warnings
+import zipfile
+from threading import RLock
 
 import numpy as np
 import zarr
@@ -18,7 +20,32 @@ ZarrFileNotFoundError = zarr.errors.PathNotFoundError
 
 DirectoryStore = zarr.storage.DirectoryStore
 
-ZipStore = zarr.storage.ZipStore
+
+class ZipStore(zarr.storage.ZipStore):
+    """A ZipStore that can be read from processes forked after it was opened.
+
+    ``zipfile.ZipFile`` reads by seeking and then reading on a single file
+    descriptor. A process forked after the store was opened, for example a
+    PyTorch DataLoader worker that receives the dataset, inherits that
+    descriptor and shares its file offset with its parent and siblings. Their
+    reads then interleave and fail with ``zipfile.BadZipFile`` ("Overlapped
+    entries") or return wrong bytes. In read mode, the archive is therefore
+    reopened the first time a forked process uses it.
+    """
+
+    @property
+    def zf(self) -> zipfile.ZipFile:
+        """The open archive, reopened if this process did not open it."""
+        if self.mode == "r" and self.__dict__.get("_pid") != os.getpid():
+            self.mutex = RLock()
+            self.zf = zipfile.ZipFile(self.path, mode="r", compression=self.compression, allowZip64=self.allowZip64)
+        return self.__dict__["zf"]
+
+    @zf.setter
+    def zf(self, value: zipfile.ZipFile) -> None:
+        self.__dict__["zf"] = value
+        self.__dict__["_pid"] = os.getpid()
+
 
 LRUStoreCache = zarr.LRUStoreCache
 
