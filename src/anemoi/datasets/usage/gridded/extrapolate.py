@@ -123,7 +123,8 @@ class ExtrapolateFrequency(Forwards):
             The data for the tuple index.
         """
         index, changes = index_to_slices(index, self.shape)
-        wanted = np.arange(*index[0].indices(self._len)) // self.ratio
+        # The slices are already resolved against the shape, so their bounds are used as they are.
+        wanted = np.arange(index[0].start, index[0].stop, index[0].step) // self.ratio
         return apply_index_to_slices_changes(self._read(wanted, index), changes)
 
     @debug_indexing

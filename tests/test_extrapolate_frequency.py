@@ -17,6 +17,7 @@ from test_data import mockup_open_zarr
 
 from anemoi.datasets import MissingDateError, open_dataset
 from anemoi.datasets.usage.gridded.extrapolate import ExtrapolateFrequency
+from anemoi.datasets.usage.gridded.fill_missing import MissingDatesClosest
 
 # The test data changes from one day to the next only, so the source is daily:
 # each of its dates then has its own values.
@@ -91,6 +92,13 @@ def test_extrapolate_frequency_slices_and_tuples():
     np.testing.assert_array_equal(ds[7, :, 0, :], ds[7][:, 0, :])
     np.testing.assert_array_equal(ds[[2, 9, 30], 0], np.stack([ds[i] for i in (2, 9, 30)])[:, 0])
 
+    # Reversed slices give the same dates whether or not other axes are indexed too.
+    everything = np.stack([ds[i] for i in range(len(ds))])
+    np.testing.assert_array_equal(ds[::-1], everything[::-1])
+    np.testing.assert_array_equal(ds[::-1, 0], everything[::-1, 0])
+    np.testing.assert_array_equal(ds[9::-1, 1], everything[9::-1, 1])
+    np.testing.assert_array_equal(ds[30:3:-7, :, :, 2:6], everything[30:3:-7, :, :, 2:6])
+
 
 @mockup_open_zarr
 def test_extrapolate_frequency_missing_dates():
@@ -106,6 +114,72 @@ def test_extrapolate_frequency_missing_dates():
         ds[first]
 
     np.testing.assert_array_equal(ds[first + RATIO], source[first // RATIO + 1])
+
+
+@mockup_open_zarr
+def test_extrapolate_frequency_filled_with_closest_date():
+    """A source date filled with its closest date reports that date, also when it is a later one."""
+    name = SOURCE.replace("test-", "missing-")
+    source = open_dataset(name)
+
+    # 1 February is missing, between two available dates that are equally near.
+    n = int(np.where(source.dates == np.datetime64("2021-02-01"))[0][0])
+    assert n in source.missing
+
+    ds = open_dataset(name, fill_missing_dates="closest", extrapolate_frequency="6h")
+    assert isinstance(ds, ExtrapolateFrequency)
+    assert isinstance(ds.forward, MissingDatesClosest)
+
+    for closest, used in (("up", n + 1), ("down", n - 1)):
+        ds = ExtrapolateFrequency(MissingDatesClosest(open_dataset(name), closest=closest), "6h")
+
+        assert not ds.missing
+        np.testing.assert_array_equal(ds[n * RATIO + 1], source[used])
+        assert (ds.source_dates[n * RATIO : (n + 1) * RATIO] == source.dates[used]).all()
+
+        # Filled from a later date, the data is from the future; from an earlier one, it is older.
+        age = (ds.dates - ds.source_dates)[n * RATIO : (n + 1) * RATIO]
+        if closest == "up":
+            assert (age < np.timedelta64(0, "h")).all()
+        else:
+            assert (age >= np.timedelta64(24, "h")).all()
+
+        # Dates that needed no filling still hold their own source date.
+        assert (ds.source_dates[(n + 1) * RATIO : (n + 2) * RATIO] == source.dates[n + 1]).all()
+
+
+@mockup_open_zarr
+def test_extrapolate_frequency_with_skip_missing_dates():
+    """`skip_missing_dates` given alongside groups the new dates, not the source dates."""
+    name = SOURCE.replace("test-", "missing-")
+    held = open_dataset(name, extrapolate_frequency="6h")
+    ds = open_dataset(name, extrapolate_frequency="6h", skip_missing_dates=True, expected_access=2)
+
+    # The first source date is missing, so the first pair starts at the second one.
+    first, second = ds[0]
+    np.testing.assert_array_equal(first, held[RATIO])
+    np.testing.assert_array_equal(second, held[RATIO + 1])
+
+    # No pair reads a missing date.
+    assert len(ds) < len(held) - 1
+    assert all(i not in held.missing for pair in ds.indices for i in pair)
+
+
+@mockup_open_zarr
+def test_extrapolate_frequency_concat():
+    """Concatenated datasets give their source dates one after the other."""
+    first = {"dataset": "test-2021-2021-1d-o96-abcd", "extrapolate_frequency": "6h"}
+    second = {"dataset": "test-2022-2022-1d-o96-abcd", "extrapolate_frequency": "6h"}
+
+    ds = open_dataset(concat=[first, second])
+
+    assert len(ds) == 2 * 365 * RATIO
+    np.testing.assert_array_equal(
+        ds.source_dates,
+        np.concatenate([open_dataset(first).source_dates, open_dataset(second).source_dates]),
+    )
+    assert (np.diff(ds.dates) == np.timedelta64(6, "h")).all()
+    assert ds.source_dates[-1] == np.datetime64("2022-12-31T00:00:00")
 
 
 @mockup_open_zarr

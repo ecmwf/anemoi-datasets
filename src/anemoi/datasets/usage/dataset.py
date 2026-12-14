@@ -286,6 +286,16 @@ class Dataset(ABC, Sized):
             set_missing_base_dates = kwargs.pop("set_missing_base_dates")
             return MissingBaseDates(self, set_missing_base_dates)._subset(**kwargs).mutate()
 
+        # Must be before skip_missing_dates, so that the dates grouped are the new ones
+        if "extrapolate_frequency" in kwargs:
+            if "interpolate_frequency" in kwargs:
+                raise ValueError("Cannot use both `interpolate_frequency` and `extrapolate_frequency`")
+
+            ExtrapolateFrequency = self.usage_factory_load("ExtrapolateFrequency")
+
+            extrapolate_frequency = kwargs.pop("extrapolate_frequency")
+            return ExtrapolateFrequency(self, extrapolate_frequency)._subset(**kwargs).mutate()
+
         if "skip_missing_dates" in kwargs:
             SkipMissingDates = self.usage_factory_load("SkipMissingDates")
 
@@ -299,19 +309,10 @@ class Dataset(ABC, Sized):
                 return SkipMissingDates(self, expected_access)._subset(**kwargs).mutate()
 
         if "interpolate_frequency" in kwargs:
-            if "extrapolate_frequency" in kwargs:
-                raise ValueError("Cannot use both `interpolate_frequency` and `extrapolate_frequency`")
-
             InterpolateFrequency = self.usage_factory_load("InterpolateFrequency")
 
             interpolate_frequency = kwargs.pop("interpolate_frequency")
             return InterpolateFrequency(self, interpolate_frequency)._subset(**kwargs).mutate()
-
-        if "extrapolate_frequency" in kwargs:
-            ExtrapolateFrequency = self.usage_factory_load("ExtrapolateFrequency")
-
-            extrapolate_frequency = kwargs.pop("extrapolate_frequency")
-            return ExtrapolateFrequency(self, extrapolate_frequency)._subset(**kwargs).mutate()
 
         if "interpolate_variables" in kwargs:
             InterpolateNearest = self.usage_factory_load("InterpolateNearest")

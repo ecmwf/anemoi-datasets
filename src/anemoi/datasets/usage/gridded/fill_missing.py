@@ -9,6 +9,7 @@
 
 
 import logging
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -113,9 +114,25 @@ class MissingDatesFill(Forwards):
         if n < 0:
             n += self._len
 
+        a, b = self._neighbours(n)
+        return self._fill_missing(n, a, b)
+
+    def _neighbours(self, n: int) -> tuple[int | None, int | None]:
+        """Find the dates that are not missing on each side of a missing date.
+
+        Parameters
+        ----------
+        n : int
+            The index of the missing date.
+
+        Returns
+        -------
+        tuple[int | None, int | None]
+            The index of the previous and of the next available date; ``None`` where there is none.
+        """
         a = next((i for i in range(n, -1, -1) if i not in self._missing), None)
         b = next((i for i in range(n, self._len) if i not in self._missing), None)
-        return self._fill_missing(n, a, b)
+        return a, b
 
     def _issue_warning(self, n):
         return n not in self._warnings and len(self._warnings) < MAX_WARNINGS
@@ -164,26 +181,49 @@ class MissingDatesClosest(MissingDatesFill):
             LOG.warning(f"Missing date at index {n} ({self.dates[n]})")
             if a is None and b is None:
                 raise MissingDateError(f"Cannot fill index {n} ({self.dates[n]}): all dates are missing")
-            if a is None:
-                u = b
-            elif b is None:
-                u = a
-            elif abs(n - a) == abs(b - n):
-                if self.closest == "up":
-                    u = b
-                else:
-                    u = a
-            else:
-                if abs(n - a) < abs(b - n):
-                    u = a
-                else:
-                    u = b
+            u = self._closest_index(n, a, b)
             LOG.warning(f"Using closest date {u} ({self.dates[u]})")
 
             self._closest[n] = u
             self._warnings.add(n)
 
         return self.forward[self._closest[n]]
+
+    def _closest_index(self, n: int, a: int | None, b: int | None) -> int:
+        """Choose which available date fills a missing date.
+
+        Parameters
+        ----------
+        n : int
+            The index of the missing date.
+        a : Optional[int]
+            The previous available date index.
+        b : Optional[int]
+            The next available date index.
+
+        Returns
+        -------
+        int
+            The index of the nearer of the two dates. When they are equally near, ``closest``
+            decides: the next one for 'up', the previous one otherwise.
+        """
+        if a is None:
+            return b
+        if b is None:
+            return a
+        if abs(n - a) == abs(b - n):
+            return b if self.closest == "up" else a
+        return a if abs(n - a) < abs(b - n) else b
+
+    @cached_property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Get, for each date, the date its data comes from: for a filled date, the date that fills it."""
+        source_dates = np.array(self.forward.source_dates)
+        for n in self._missing:
+            a, b = self._neighbours(n)
+            if a is not None or b is not None:
+                source_dates[n] = source_dates[self._closest_index(n, a, b)]
+        return source_dates
 
     def forwards_subclass_metadata_specific(self) -> dict[str, Any]:
         """Get metadata specific to the subclass.

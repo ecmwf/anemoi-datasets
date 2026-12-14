@@ -116,16 +116,27 @@ steps:
 
    ds = open_dataset(
        {"dataset": dataset, "extrapolate_frequency": "5m"},
-       start="2020-01-01 00:30",
+       start="2020-01-01 00:30:00",
    )
 
 A missing original date is missing at each of the dates that repeat it.
-Use :ref:`fill_missing_dates <using-missing>` next to
-``extrapolate_frequency`` to fill the original dates first.
+:ref:`fill_missing_dates <using-missing>` given next to
+``extrapolate_frequency`` fills the original dates first. Filling is the
+one case where data from a later date can appear:
 
-When datasets that repeat data are :ref:`joined <join>` with datasets
-that do not, the variables of one date come from different dates, and
-``source_dates`` raises an error.
+-  ``closest`` uses the nearest available date, which can be the next
+   one. ``source_dates`` gives the date that was used, so the source
+   date of a filled date can be later than the date itself.
+-  ``interpolate`` mixes the dates before and after. The result is an
+   estimate for the missing date, and ``source_dates`` gives that date.
+
+``skip_missing_dates`` given next to ``extrapolate_frequency`` applies to
+the new dates.
+
+Datasets that repeat data can be :ref:`concatenated <concat>`, and
+``source_dates`` follows. When datasets that repeat data are
+:ref:`joined <join>` with datasets that do not, the variables of one
+date come from different dates, and ``source_dates`` raises an error.
 
 .. _extend:
 

@@ -174,6 +174,11 @@ class Concat(ConcatMixin, Combined):
         return np.concatenate([d.dates for d in self.datasets])
 
     @property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Returns, for each date, the date its data comes from: those of all datasets, one after the other."""
+        return np.concatenate([d.source_dates for d in self.datasets])
+
+    @property
     def shape(self) -> Shape:
         """Returns the shape of the concatenated datasets."""
         return (len(self),) + self.datasets[0].shape[1:]
