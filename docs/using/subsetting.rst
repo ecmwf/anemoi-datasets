@@ -64,6 +64,69 @@ dates.
 
 .. literalinclude:: code/subsetting_interpolate_frequency_.py
 
+.. _extrapolate_frequency:
+
+***********************
+ extrapolate_frequency
+***********************
+
+The ``extrapolate_frequency`` option also increases the frequency of a
+dataset, but it creates the new dates by repeating data instead of
+interpolating: each new date returns the data of the latest original
+date before it, unchanged. So at any date, the dataset gives the most
+recent data that existed at that time, and never data from a later date.
+
+.. literalinclude:: code/subsetting_extrapolate_frequency_.py
+
+For example, an hourly dataset opened with
+``extrapolate_frequency="5m"`` returns the 12:00 data at 12:00, 12:05,
+..., 12:55, then the 13:00 data from 13:00 on. This is useful to open a
+dataset next to one that has a higher frequency, for instance to train
+a model on 5-minute data that also reads the latest available hourly
+analysis at every 5-minute step.
+
+The new frequency must divide the original frequency. The last original
+date is repeated like the others, so the dataset ends one step of the
+new frequency before the next original date would be: an hourly dataset
+ending at 23:00 ends at 23:55.
+
+All variables are repeated in the same way. This includes variables that
+describe the time, such as ``cos_local_time`` or ``insolation``: they
+keep the values of the original date, like the rest of the data.
+
+The ``source_dates`` attribute gives, for each date of the dataset, the
+date its data comes from. It has the same length as ``dates``, so
+``ds.dates - ds.source_dates`` is how old the data of each date is. For
+a dataset that does not repeat data, ``source_dates`` is the same as
+``dates``.
+
+.. code:: python
+
+   ds = open_dataset(dataset, extrapolate_frequency="5m")
+
+   ds.dates[:3]         # 12:00, 12:05, 12:10
+   ds.source_dates[:3]  # 12:00, 12:00, 12:00
+
+``start``, ``end`` and ``frequency`` given next to
+``extrapolate_frequency`` apply to the original dates, before the data
+is repeated. To select among the new dates, open the dataset in two
+steps:
+
+.. code:: python
+
+   ds = open_dataset(
+       {"dataset": dataset, "extrapolate_frequency": "5m"},
+       start="2020-01-01 00:30",
+   )
+
+A missing original date is missing at each of the dates that repeat it.
+Use :ref:`fill_missing_dates <using-missing>` next to
+``extrapolate_frequency`` to fill the original dates first.
+
+When datasets that repeat data are :ref:`joined <join>` with datasets
+that do not, the variables of one date come from different dates, and
+``source_dates`` raises an error.
+
 .. _extend:
 
 ********

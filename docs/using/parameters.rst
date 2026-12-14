@@ -163,6 +163,13 @@ as follows:
       -  Extend the date range forwards with missing dates up to the
          given date. See :ref:`extend`.
 
+   -  -  extrapolate_frequency
+      -  ✅
+      -  ❌
+      -  ❌
+      -  Frequency of new dates that repeat the latest earlier data of
+         a dataset, to bring it to a higher temporal resolution.
+
    -  -  fill_missing_dates
       -  ✅
       -  ❌

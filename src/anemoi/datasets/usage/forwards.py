@@ -82,6 +82,23 @@ class Forwards(Dataset):
         """Returns the dates of the forward dataset."""
         return self.forward.dates
 
+    @cached_property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Returns, for each date, the date its data comes from."""
+        source_dates = self.forward.source_dates
+
+        if np.array_equal(source_dates, self.forward.dates):
+            # Nothing underneath repeats earlier data, so each date holds its own data.
+            return self.dates
+
+        if not np.array_equal(self.dates, self.forward.dates):
+            raise NotImplementedError(
+                f"{self.__class__.__name__} changes the dates of a dataset that repeats earlier data "
+                "(`extrapolate_frequency`), and cannot tell which date the data of each of its dates comes from."
+            )
+
+        return source_dates
+
     @property
     def resolution(self) -> str:
         """Returns the resolution of the forward dataset."""
@@ -366,6 +383,27 @@ class Combined(Forwards):
 
         # Forward most properties to the first dataset
         super().__init__(datasets[0])
+
+    @cached_property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Returns, for each date, the date its data comes from."""
+        source_dates = [d.source_dates for d in self.datasets]
+
+        if all(np.array_equal(s, d.dates) for s, d in zip(source_dates, self.datasets)):
+            # No member repeats earlier data, so each date holds its own data.
+            return self.dates
+
+        # The members can share one answer only if they have the same dates as
+        # the combined dataset and repeat the same earlier dates.
+        if np.array_equal(self.dates, self.datasets[0].dates) and all(
+            np.array_equal(s, source_dates[0]) for s in source_dates[1:]
+        ):
+            return source_dates[0]
+
+        raise NotImplementedError(
+            f"{self.__class__.__name__} combines datasets whose data comes from different dates "
+            "(`extrapolate_frequency`), so there is no single date the data of each of its dates comes from."
+        )
 
     def mutate(self) -> Dataset:
         """Returns the mutated dataset.

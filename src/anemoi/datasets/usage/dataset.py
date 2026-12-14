@@ -299,10 +299,19 @@ class Dataset(ABC, Sized):
                 return SkipMissingDates(self, expected_access)._subset(**kwargs).mutate()
 
         if "interpolate_frequency" in kwargs:
+            if "extrapolate_frequency" in kwargs:
+                raise ValueError("Cannot use both `interpolate_frequency` and `extrapolate_frequency`")
+
             InterpolateFrequency = self.usage_factory_load("InterpolateFrequency")
 
             interpolate_frequency = kwargs.pop("interpolate_frequency")
             return InterpolateFrequency(self, interpolate_frequency)._subset(**kwargs).mutate()
+
+        if "extrapolate_frequency" in kwargs:
+            ExtrapolateFrequency = self.usage_factory_load("ExtrapolateFrequency")
+
+            extrapolate_frequency = kwargs.pop("extrapolate_frequency")
+            return ExtrapolateFrequency(self, extrapolate_frequency)._subset(**kwargs).mutate()
 
         if "interpolate_variables" in kwargs:
             InterpolateNearest = self.usage_factory_load("InterpolateNearest")
@@ -729,6 +738,15 @@ class Dataset(ABC, Sized):
     def end_date(self) -> np.datetime64:
         """Return the end date of the dataset."""
         return self.dates[-1]
+
+    @property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Return, for each date of the dataset, the date its data comes from.
+
+        This is the date itself, except where a dataset repeats earlier data
+        (see ``extrapolate_frequency``): there it is the earlier date.
+        """
+        return self.dates
 
     def dataset_metadata(self) -> dict[str, Any]:
         """Return the metadata of the dataset.

@@ -246,6 +246,11 @@ class Subset(Forwards):
         return self.dataset.dates[self.indices]
 
     @cached_property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Get, for each date of the subset, the date its data comes from."""
+        return self.dataset.source_dates[self.indices]
+
+    @cached_property
     def frequency(self) -> datetime.timedelta:
         """Get the frequency of the subset."""
         dates = self.dates
