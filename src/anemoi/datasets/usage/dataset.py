@@ -193,6 +193,16 @@ class Dataset(ABC, Sized):
                 raise ValueError("Cannot use both `frequency` and `interpolate_frequency`")
 
             frequency = kwargs.pop("frequency")
+
+            if "extrapolate_frequency" in kwargs and frequency_to_seconds(frequency) % frequency_to_seconds(
+                self.frequency
+            ):
+                raise ValueError(
+                    f"`frequency` given next to `extrapolate_frequency` selects among the original dates, and "
+                    f"{frequency} is not a multiple of the dataset frequency {frequency_to_string(self.frequency)}. "
+                    "Leave `frequency` out to get a date every `extrapolate_frequency`."
+                )
+
             return (
                 Subset(self, self._frequency_to_indices(frequency), dict(frequency=frequency))
                 ._subset(**kwargs)
@@ -744,8 +754,9 @@ class Dataset(ABC, Sized):
     def source_dates(self) -> NDArray[np.datetime64]:
         """Return, for each date of the dataset, the date its data comes from.
 
-        This is the date itself, except where a dataset repeats earlier data
-        (see ``extrapolate_frequency``): there it is the earlier date.
+        This is the date itself, except where a date takes its data from
+        another date: an earlier one with ``extrapolate_frequency``, the
+        closest available one with ``fill_missing_dates="closest"``.
         """
         return self.dates
 

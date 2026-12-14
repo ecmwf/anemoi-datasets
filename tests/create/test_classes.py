@@ -223,6 +223,13 @@ def test_class_gridded_interpolate_frequency():
 @skip_if_offline
 @zarr_tests
 @not_ready
+def test_class_gridded_extrapolate_frequency():
+    pass
+
+
+@skip_if_offline
+@zarr_tests
+@not_ready
 def test_class_gridded_interpolate_nearest():
     pass
 

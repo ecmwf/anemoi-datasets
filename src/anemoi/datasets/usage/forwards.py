@@ -88,13 +88,14 @@ class Forwards(Dataset):
         source_dates = self.forward.source_dates
 
         if np.array_equal(source_dates, self.forward.dates):
-            # Nothing underneath repeats earlier data, so each date holds its own data.
+            # Nothing underneath takes data from another date, so each date holds its own data.
             return self.dates
 
         if not np.array_equal(self.dates, self.forward.dates):
             raise NotImplementedError(
-                f"{self.__class__.__name__} changes the dates of a dataset that repeats earlier data "
-                "(`extrapolate_frequency`), and cannot tell which date the data of each of its dates comes from."
+                f"{self.__class__.__name__} changes the dates of a dataset in which some dates take their data "
+                "from another date (`extrapolate_frequency`, `fill_missing_dates='closest'`), and cannot tell "
+                "which date the data of each of its dates comes from."
             )
 
         return source_dates
@@ -390,11 +391,11 @@ class Combined(Forwards):
         source_dates = [d.source_dates for d in self.datasets]
 
         if all(np.array_equal(s, d.dates) for s, d in zip(source_dates, self.datasets)):
-            # No member repeats earlier data, so each date holds its own data.
+            # No member takes data from another date, so each date holds its own data.
             return self.dates
 
         # The members can share one answer only if they have the same dates as
-        # the combined dataset and repeat the same earlier dates.
+        # the combined dataset and take their data from the same dates.
         if np.array_equal(self.dates, self.datasets[0].dates) and all(
             np.array_equal(s, source_dates[0]) for s in source_dates[1:]
         ):
@@ -402,7 +403,8 @@ class Combined(Forwards):
 
         raise NotImplementedError(
             f"{self.__class__.__name__} combines datasets whose data comes from different dates "
-            "(`extrapolate_frequency`), so there is no single date the data of each of its dates comes from."
+            "(`extrapolate_frequency`, `fill_missing_dates='closest'`), so there is no single date the data "
+            "of each of its dates comes from."
         )
 
     def mutate(self) -> Dataset:

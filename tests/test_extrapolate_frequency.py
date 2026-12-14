@@ -10,6 +10,7 @@
 """Tests for ExtrapolateFrequency."""
 
 import datetime
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -101,6 +102,61 @@ def test_extrapolate_frequency_slices_and_tuples():
 
 
 @mockup_open_zarr
+def test_extrapolate_frequency_lists_of_dates():
+    """A list of dates gives the dates listed, in order, and reads each source date once."""
+    ds = open_dataset(SOURCE, extrapolate_frequency="6h")
+    everything = np.stack([ds[i] for i in range(len(ds))])
+
+    for dates in ([0, 1, 2, 3, 4, 5], [5, 0, 5, 9], [-1, 0], [-1], [7], []):
+        expected = everything[np.array(dates, dtype=int)]
+        np.testing.assert_array_equal(ds[dates, :, :, 0:3], expected[:, :, :, 0:3])
+        np.testing.assert_array_equal(ds[dates, 1], expected[:, 1])
+
+    with pytest.raises(IndexError):
+        ds[[0, len(ds)], 0]
+
+    # Six dates that repeat two source dates take a single read of those two.
+    store = type(ds.forward)
+    read = store.__getitem__
+    reads = []
+
+    def counting(self, n):
+        reads.append(n)
+        return read(self, n)
+
+    with patch.object(store, "__getitem__", counting):
+        result = ds[[0, 1, 2, 3, 4, 5], :, :, 0:3]
+
+    assert len(reads) == 1
+    np.testing.assert_array_equal(result, everything[0:6, :, :, 0:3])
+
+
+@mockup_open_zarr
+def test_extrapolate_frequency_hourly_to_five_minutes():
+    """An hourly dataset every 5 minutes: twelve dates per hour, each up to 55 minutes old."""
+    source = open_dataset("test-2021-2021-1h-o96-abcd")
+    ds = open_dataset("test-2021-2021-1h-o96-abcd", extrapolate_frequency="5m")
+
+    assert len(ds) == len(source) * 12
+    assert ds.frequency == datetime.timedelta(minutes=5)
+    assert (np.diff(ds.dates) == np.timedelta64(5, "m")).all()
+    assert ds.end_date == source.end_date + np.timedelta64(55, "m")
+
+    assert (ds.source_dates[:12] == source.dates[0]).all()
+    assert ds.source_dates[12] == source.dates[1]
+    age = ds.dates - ds.source_dates
+    assert age.min() == np.timedelta64(0, "m")
+    assert age.max() == np.timedelta64(55, "m")
+
+    # The test data changes at midnight: the last date of a day repeats 23:00, the next one is new.
+    day = 24 * 12
+    np.testing.assert_array_equal(ds[day - 1], source[23])
+    np.testing.assert_array_equal(ds[day], source[24])
+    assert not np.array_equal(ds[day - 1], ds[day])
+    np.testing.assert_array_equal(ds[day - 3 : day + 3], np.stack([source[23]] * 3 + [source[24]] * 3))
+
+
+@mockup_open_zarr
 def test_extrapolate_frequency_missing_dates():
     """A missing source date is missing at each of its copies."""
     source = open_dataset(SOURCE.replace("test-", "missing-"))
@@ -131,7 +187,7 @@ def test_extrapolate_frequency_filled_with_closest_date():
     assert isinstance(ds.forward, MissingDatesClosest)
 
     for closest, used in (("up", n + 1), ("down", n - 1)):
-        ds = ExtrapolateFrequency(MissingDatesClosest(open_dataset(name), closest=closest), "6h")
+        ds = open_dataset(name, fill_missing_dates="closest", closest=closest, extrapolate_frequency="6h")
 
         assert not ds.missing
         np.testing.assert_array_equal(ds[n * RATIO + 1], source[used])
@@ -181,6 +237,30 @@ def test_extrapolate_frequency_concat():
     assert (np.diff(ds.dates) == np.timedelta64(6, "h")).all()
     assert ds.source_dates[-1] == np.datetime64("2022-12-31T00:00:00")
 
+    assert ds.start_date == np.datetime64("2021-01-01T00:00:00")
+    assert ds.end_date == np.datetime64("2022-12-31T18:00:00")
+
+    # Reading across the place where the two datasets meet.
+    a, b = open_dataset(first), open_dataset(second)
+    n = len(a)
+    np.testing.assert_array_equal(ds[n - 2 : n + 2], np.stack([a[-2], a[-1], b[0], b[1]]))
+
+
+@mockup_open_zarr
+def test_extrapolate_frequency_concat_with_a_gap():
+    """The dates added to fill a gap between concatenated datasets are missing, and are their own source."""
+    first = {"dataset": "test-2021-2021-1d-o96-abcd", "extrapolate_frequency": "6h"}
+    third = {"dataset": "test-2023-2023-1d-o96-abcd", "extrapolate_frequency": "6h"}
+
+    ds = open_dataset(concat=[first, third], fill_missing_gaps=True)
+
+    year = 365 * RATIO
+    assert len(ds) == 3 * year
+    assert ds.missing == set(range(year, 2 * year))
+    np.testing.assert_array_equal(ds.source_dates[:year], open_dataset(first).source_dates)
+    np.testing.assert_array_equal(ds.source_dates[year : 2 * year], ds.dates[year : 2 * year])
+    np.testing.assert_array_equal(ds.source_dates[2 * year :], open_dataset(third).source_dates)
+
 
 @mockup_open_zarr
 def test_extrapolate_frequency_with_start_and_end():
@@ -191,6 +271,16 @@ def test_extrapolate_frequency_with_start_and_end():
     assert ds.dates[0] == np.datetime64("2022-01-01T00:00:00")
     assert ds.dates[-1] == np.datetime64("2022-12-31T18:00:00")
     assert ds.source_dates[-1] == np.datetime64("2022-12-31T00:00:00")
+
+    # A start that falls between two source dates: the selection is made among the source
+    # dates, so the dataset still begins on one of them, with all its copies.
+    ds = open_dataset("test-2021-2023-1d-o96-abcd", start="2022-01-01T06:00:00", end=2022, extrapolate_frequency="6h")
+
+    assert ds.dates[0] != np.datetime64("2022-01-01T06:00:00")
+    assert ds.dates[0] == ds.source_dates[0]
+    assert len(ds) % RATIO == 0
+    assert ds.start_date == ds.dates[0]
+    assert ds.end_date == np.datetime64("2022-12-31T18:00:00")
 
 
 @mockup_open_zarr
@@ -211,6 +301,10 @@ def test_extrapolate_frequency_source_dates_follow_other_options():
     )
     np.testing.assert_array_equal(ds[0], ds[2])
     assert not np.array_equal(ds[2], ds[3])
+
+    assert ds.start_date == np.datetime64("2021-03-01T06:00:00")
+    assert ds.end_date == np.datetime64("2021-03-02T12:00:00")
+    assert ds.metadata_specific()["start_date"].startswith("2021-03-01T06")
 
 
 @mockup_open_zarr
@@ -241,6 +335,21 @@ def test_extrapolate_frequency_join():
     with pytest.raises(NotImplementedError, match="different dates"):
         ds.source_dates
 
+    # The data of the repeated member is read through the join like on its own.
+    alone = open_dataset(held)
+    np.testing.assert_array_equal(ds[5][:4], alone[5])
+    np.testing.assert_array_equal(ds[3:9, :4], alone[3:9])
+    np.testing.assert_array_equal(ds[[2, 9, 30], 1], alone[[2, 9, 30], 1])
+
+
+@mockup_open_zarr
+def test_extrapolate_frequency_under_an_option_that_changes_the_dates():
+    """An option that changes the dates on top does not guess the source dates."""
+    ds = open_dataset({"dataset": SOURCE, "extrapolate_frequency": "6h"}, interpolate_frequency="3h")
+
+    with pytest.raises(NotImplementedError, match="changes the dates"):
+        ds.source_dates
+
 
 @mockup_open_zarr
 def test_extrapolate_frequency_metadata():
@@ -268,3 +377,7 @@ def test_extrapolate_frequency_rejects_bad_frequencies():
 
     with pytest.raises(ValueError, match="Cannot use both"):
         open_dataset(SOURCE, interpolate_frequency="6h", extrapolate_frequency="6h")
+
+    # `frequency` alongside selects among the original dates, so it cannot be the new frequency.
+    with pytest.raises(ValueError, match="original dates"):
+        open_dataset(SOURCE, frequency="6h", extrapolate_frequency="6h")

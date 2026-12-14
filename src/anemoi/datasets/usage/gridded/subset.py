@@ -250,6 +250,16 @@ class Subset(Forwards):
         """Get, for each date of the subset, the date its data comes from."""
         return self.dataset.source_dates[self.indices]
 
+    @property
+    def start_date(self) -> np.datetime64:
+        """Get the first date of the subset, which need not be the first date of the dataset it selects from."""
+        return self.dates[0]
+
+    @property
+    def end_date(self) -> np.datetime64:
+        """Get the last date of the subset, which need not be the last date of the dataset it selects from."""
+        return self.dates[-1]
+
     @cached_property
     def frequency(self) -> datetime.timedelta:
         """Get the frequency of the subset."""

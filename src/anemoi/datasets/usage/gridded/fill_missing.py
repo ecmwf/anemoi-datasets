@@ -433,7 +433,8 @@ def fill_missing_dates_factory(dataset: Any, method: str, kwargs: dict[str, Any]
         An instance of a class to fill missing dates.
     """
     if method == "closest":
-        closest = kwargs.get("closest", "up")
+        # Taken out of the options, so that it is not read again as an option of its own.
+        closest = kwargs.pop("closest", "up")
         return MissingDatesClosest(dataset, closest=closest)
 
     if method == "interpolate":

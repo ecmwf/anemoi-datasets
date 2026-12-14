@@ -179,6 +179,16 @@ class Concat(ConcatMixin, Combined):
         return np.concatenate([d.source_dates for d in self.datasets])
 
     @property
+    def start_date(self) -> np.datetime64:
+        """Get the first date of the concatenated datasets, which need not be the first date of the first of them."""
+        return self.dates[0]
+
+    @property
+    def end_date(self) -> np.datetime64:
+        """Get the last date of the concatenated datasets, which need not be the last date of the first of them."""
+        return self.dates[-1]
+
+    @property
     def shape(self) -> Shape:
         """Returns the shape of the concatenated datasets."""
         return (len(self),) + self.datasets[0].shape[1:]

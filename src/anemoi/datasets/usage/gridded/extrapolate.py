@@ -97,20 +97,70 @@ class ExtrapolateFrequency(Forwards):
             if len(wanted) == 0:
                 positions = slice(0, 0)
             index, _ = update_tuple(index, 0, positions)
-            return self.forward[index][repeat]
-
-        if len(wanted) == 0:
+            data = self.forward[index]
+        elif len(wanted) == 0:
             return np.empty((0,) + self.shape[1:], dtype=self.dtype)
+        elif isinstance(positions, slice):
+            data = self.forward[positions]
+        else:
+            data = np.stack([self.forward[i] for i in positions])
 
-        if isinstance(positions, slice):
-            return self.forward[positions][repeat]
+        # Positions that only go up were each read once and in the order asked for.
+        if (np.diff(wanted) > 0).all():
+            return data
 
-        return np.stack([self.forward[i] for i in positions])[repeat]
+        return data[repeat]
 
     @debug_indexing
-    @expand_list_indexing
     def _get_tuple(self, index: TupleIndex) -> NDArray[Any]:
         """Get the data for a tuple index.
+
+        Parameters
+        ----------
+        index : TupleIndex
+            The tuple index to retrieve data from.
+
+        Returns
+        -------
+        NDArray[Any]
+            The data for the tuple index.
+        """
+        if isinstance(index[0], (list, tuple)):
+            return self._get_list_of_dates(index)
+
+        return self._get_tuple_of_slices(index)
+
+    def _get_list_of_dates(self, index: TupleIndex) -> NDArray[Any]:
+        """Get the data for a tuple index whose first entry is a list of dates.
+
+        The dates are looked up together, so dates that repeat the same data
+        cost one read.
+
+        Parameters
+        ----------
+        index : TupleIndex
+            The tuple index to retrieve data from. Its first entry is a list of dates.
+
+        Returns
+        -------
+        NDArray[Any]
+            The data for the tuple index, with one entry per date in the list.
+        """
+        if any(isinstance(i, (list, tuple)) for i in index[1:]):
+            raise IndexError("Only one list index is allowed")
+
+        dates = np.array(index[0], dtype=np.int64)
+        dates[dates < 0] += self._len
+        if ((dates < 0) | (dates >= self._len)).any():
+            raise IndexError(f"Index {list(index[0])} is out of range for a dataset of length {self._len}")
+
+        index, _ = update_tuple(index, 0, slice(None))
+        index, changes = index_to_slices(index, self.shape)
+        return apply_index_to_slices_changes(self._read(dates // self.ratio, index), changes)
+
+    @expand_list_indexing
+    def _get_tuple_of_slices(self, index: TupleIndex) -> NDArray[Any]:
+        """Get the data for a tuple index whose first entry is a date or a slice of dates.
 
         Parameters
         ----------
