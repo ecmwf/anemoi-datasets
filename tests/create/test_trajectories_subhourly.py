@@ -7,7 +7,7 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-"""Build a trajectories dataset with 10-minute steps from a forecast source."""
+"""Build a trajectories dataset with 10-minute steps from a forecast source and forcings."""
 
 import datetime
 
@@ -46,6 +46,12 @@ def _forecast_fields(self, argument):
     return ekd.from_source("list-of-dicts", fields).to_fieldlist()
 
 
+def _cos_local_time(valid_time: datetime.datetime) -> np.ndarray:
+    """Expected ``cos_local_time`` forcing at the exact valid time."""
+    hours = valid_time.hour + valid_time.minute / 60
+    return np.cos((LONS / 15 + hours) % 24 / 24 * 2 * np.pi)
+
+
 def test_trajectories_with_10_minute_steps(tmp_path, monkeypatch):
     # Stand-in for a forecast source with 10-minute output (e.g. a plugin reading
     # model files): a registered source name is reused because the recipe schema
@@ -55,7 +61,12 @@ def test_trajectories_with_10_minute_steps(tmp_path, monkeypatch):
     recipe = {
         "base_dates": {"start": "2021-01-01T00:00", "end": "2021-01-01T06:00", "frequency": "3h"},
         "steps": {"start": "0h", "end": "1h", "frequency": "10m"},
-        "input": {"mars": {"param": VARIABLES}},
+        "input": {
+            "join": [
+                {"mars": {"param": VARIABLES}},
+                {"forcings": {"template": "${input.join.0.mars}", "param": ["cos_local_time"]}},
+            ]
+        },
         "output": {"layout": "trajectories"},
     }
     recipe_path = tmp_path / "recipe.yaml"
@@ -70,15 +81,19 @@ def test_trajectories_with_10_minute_steps(tmp_path, monkeypatch):
     basetimes = [datetime.datetime(2021, 1, 1, h) for h in (0, 3, 6)]
     steps = [datetime.timedelta(minutes=m) for m in range(0, 61, 10)]
 
-    assert ds.shape == (len(basetimes), len(VARIABLES), 1, len(steps), len(LATS))
+    assert sorted(ds.variables) == sorted(VARIABLES + ["cos_local_time"])
+    assert ds.shape == (len(basetimes), len(ds.variables), 1, len(steps), len(LATS))
     assert list(ds.steps) == [np.timedelta64(int(s.total_seconds()), "s") for s in steps]
     assert ds.step_frequency == datetime.timedelta(minutes=10)
 
     data = ds[:]
+    forcing = ds.variables.index("cos_local_time")
     for b, basetime in enumerate(basetimes):
-        for v, name in enumerate(ds.variables):
-            for s, step in enumerate(steps):
-                np.testing.assert_array_equal(data[b, v, 0, s], _value(name, basetime, step))
+        for s, step in enumerate(steps):
+            for name in VARIABLES:
+                np.testing.assert_array_equal(data[b, ds.variables.index(name), 0, s], _value(name, basetime, step))
+            # Forcings follow the 10-minute steps, not the hour below.
+            np.testing.assert_allclose(data[b, forcing, 0, s], _cos_local_time(basetime + step), atol=1e-6)
 
     # Selecting sub-hourly steps when opening the dataset.
     minutes = lambda d: (np.asarray(d.steps) / np.timedelta64(1, "m")).astype(int).tolist()  # noqa: E731
@@ -87,5 +102,6 @@ def test_trajectories_with_10_minute_steps(tmp_path, monkeypatch):
     assert minutes(open_dataset(path, step_frequency="30m")) == [0, 30, 60]
 
     single = open_dataset(path, step="20m")
-    assert single.shape == (len(basetimes), len(VARIABLES), 1, len(LATS))
-    np.testing.assert_array_equal(single[1, 0, 0], _value("a", basetimes[1], datetime.timedelta(minutes=20)))
+    assert single.shape == (len(basetimes), len(ds.variables), 1, len(LATS))
+    a = ds.variables.index("a")
+    np.testing.assert_array_equal(single[1, a, 0], _value("a", basetimes[1], datetime.timedelta(minutes=20)))

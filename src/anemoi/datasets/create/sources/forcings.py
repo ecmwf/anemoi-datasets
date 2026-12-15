@@ -7,7 +7,6 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-import datetime
 from typing import Any
 
 from anemoi.transform.fields import new_field_with_metadata, new_fieldlist_from_list
@@ -82,10 +81,11 @@ class ForcingsSource(Source):
         # with the correct base_datetime/step metadata
         result = []
         for vt, bt in dates:
-            step_hours = int((vt - bt).total_seconds() // 3600)
+            # Keep the exact step, so forcings match the steps of the trajectory
+            # instead of being stamped with the hour below.
             meta = dict(
                 base_datetime=bt,
-                step=datetime.timedelta(hours=step_hours),
+                step=vt - bt,
             )
             for f in fields_by_vdt.get(vt, []):
                 result.append(new_field_with_metadata(f, units=_units_for(f), **meta))
