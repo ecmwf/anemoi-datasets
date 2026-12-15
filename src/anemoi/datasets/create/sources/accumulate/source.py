@@ -15,7 +15,7 @@ import warnings
 from typing import Any
 
 import earthkit.data
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.fields import ensure_earthkit, new_fieldlist_from_list
 from anemoi.utils.dates import frequency_to_timedelta
 from earthkit.data.core.temporary import temp_file
 from earthkit.data.encoders.grib import GribEncoder as _GribEncoder
@@ -42,7 +42,7 @@ class _GribOutputCompat:
         metadata = {**metadata, **kwargs}
         # Encode from the source GRIB message, also after set() (flavour, grid_definition) masked it:
         # a grid given as latitudes/longitudes cannot be encoded, and the flavoured keys are restored on read.
-        grib = template._get_grib()
+        grib = ensure_earthkit(template)._get_grib()
         self.templates.append(template)
         _GribEncoder().encode(
             values=values,
@@ -62,6 +62,7 @@ def _new_grib_output(path):
 
 def _was_set(field) -> bool:
     """Whether the components of a GRIB field were changed with set() (e.g. by a flavour or a grid_definition)."""
+    field = ensure_earthkit(field)
     return field._get_grib() is not None and field._get_grib(strict=True) is None
 
 

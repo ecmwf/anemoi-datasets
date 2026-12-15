@@ -17,7 +17,7 @@ from functools import cached_property
 from typing import Any, DefaultDict
 
 import numpy as np
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.fields import Field, ensure_earthkit, new_fieldlist_from_list
 from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE, component_value_to_mars, mars_value_to_component
 from anemoi.utils.dates import as_timedelta
 from anemoi.utils.humanize import seconds_to_human, shorten_list
@@ -30,25 +30,6 @@ from anemoi.datasets.create.recipe.build import NAME_LEVEL_LABEL
 
 LOG = logging.getLogger(__name__)
 QUIET = set()
-
-# ---------------------------------------------------------------------------
-# earthkit 1.0rc12 compatibility shim:
-# earthkit.data.utils.unique.build_remapping always returns None (bug).
-# Patch it to actually return the built remapping.
-# Remove when fixed upstream.
-# ---------------------------------------------------------------------------
-import earthkit.data.utils.unique as _ekd_unique  # noqa: E402
-
-if not getattr(_ekd_unique, "_build_remapping_patched", False):
-    from earthkit.data.core.order import build_remapping as _core_build_remapping  # noqa: E402
-
-    def _patched_unique_build_remapping(remapping, patch):
-        if remapping is not None or patch is not None:
-            return _core_build_remapping(remapping, patch)
-        return None
-
-    _ekd_unique.build_remapping = _patched_unique_build_remapping
-    _ekd_unique._build_remapping_patched = True
 
 
 def _field_metadata_callable(field: Any) -> Any:
@@ -89,6 +70,8 @@ def _grib_message(field: Any) -> Any:
 
     Raises if earthkit-data no longer has the accessor, rather than reading no GRIB keys.
     """
+    if isinstance(field, Field):
+        field = ensure_earthkit(field)
     # Private, but earthkit-data has no public route to the GRIB keys that set() masked: its GRIB encoder uses it too
     get_grib = getattr(field, "_get_grib", None)
     if get_grib is not None:

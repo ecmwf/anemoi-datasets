@@ -124,7 +124,7 @@ def recentre(
     seen = set()
 
     for i, centre_field in enumerate(centre):
-        param = centre_field.param
+        param = centre_field.get("parameter.variable")
         centre_field_as_mars = centre_field.get(collections="metadata.mars")
 
         # load the centre field
