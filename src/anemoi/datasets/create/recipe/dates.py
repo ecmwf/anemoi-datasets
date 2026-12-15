@@ -223,13 +223,11 @@ class Steps(BaseModel):
                 f"'steps.end' - 'steps.start' "
                 f"({frequency_to_string(self.start)} to {frequency_to_string(self.end)})"
             )
-        # The pipeline (MARS step requests, per-field placement) assumes
-        # whole-hour steps throughout.
         for name in ("start", "end", "frequency"):
             value = getattr(self, name)
-            if value.total_seconds() % 3600:
+            if value.total_seconds() % 60:
                 raise ValueError(
-                    f"'steps.{name}' must be a whole number of hours for the "
+                    f"'steps.{name}' must be a whole number of minutes for the "
                     f"'trajectories' layout, got {frequency_to_string(value)}"
                 )
         return self

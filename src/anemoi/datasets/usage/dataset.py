@@ -41,6 +41,27 @@ TupleIndex = tuple[Union[int, slice, EllipsisType], ...]
 FullIndex = Union[int, slice, TupleIndex]
 
 
+def _step_to_timedelta(step: int | str | datetime.timedelta) -> datetime.timedelta:
+    """Convert a forecast step given by the user to a timedelta.
+
+    A bare number is a number of hours (``6``, ``"6"``); a string may carry a
+    unit (``"6h"``, ``"10m"``, ``"1d"``), as in the recipe's ``steps``.
+
+    Parameters
+    ----------
+    step : int, str or datetime.timedelta
+        The forecast step.
+
+    Returns
+    -------
+    datetime.timedelta
+        The forecast step.
+    """
+    if isinstance(step, (int, np.integer, float, np.floating)) and not isinstance(step, bool):
+        return datetime.timedelta(hours=int(step))
+    return frequency_to_timedelta(step)
+
+
 def _tidy(v: Any) -> Any:
     """Tidy up the input value.
 
@@ -436,33 +457,35 @@ class Dataset(ABC, Sized):
 
         return [i for i, date in enumerate(self.dates) if start <= date <= end]
 
-    def _step_to_index(self, step: int | str) -> int:
-        """Convert a step value (in hours) to a step-axis index.
+    def _step_to_index(self, step: int | str | datetime.timedelta) -> int:
+        """Convert a step value to a step-axis index.
 
         Parameters
         ----------
-        step : int or str
-            The forecast step in hours.
+        step : int, str or datetime.timedelta
+            The forecast step: a number of hours (``6``), a string with a unit
+            (``"6h"``, ``"10m"``) or a ``datetime.timedelta``.
 
         Returns
         -------
         int
             Index into the step axis.
         """
-        target = datetime.timedelta(hours=int(step))
+        target = _step_to_timedelta(step)
         steps = self.steps
         for i, s in enumerate(steps):
             if s.astype("timedelta64[s]").astype(datetime.timedelta) == target:
                 return i
-        raise ValueError(f"step={step}h not found in dataset steps: {steps}")
+        raise ValueError(f"step={step!r} ({frequency_to_string(target)}) not found in dataset steps: {steps}")
 
-    def _steps_to_indices(self, steps: int | str | list) -> list[int]:
-        """Convert a collection of step values (in hours) to step-axis indices.
+    def _steps_to_indices(self, steps: int | str | datetime.timedelta | list) -> list[int]:
+        """Convert a collection of step values to step-axis indices.
 
         Parameters
         ----------
-        steps : int, str, or list
-            Step values in hours.  A single value is treated as a 1-element list.
+        steps : int, str, datetime.timedelta, or list
+            Step values, as for :meth:`_step_to_index`.  A single value is
+            treated as a 1-element list.
 
         Returns
         -------
@@ -475,17 +498,23 @@ class Dataset(ABC, Sized):
 
     def _step_range_to_indices(
         self,
-        step_start: int | str | None,
-        step_end: int | str | None,
-        step_frequency: int | str | None,
+        step_start: int | str | datetime.timedelta | None,
+        step_end: int | str | datetime.timedelta | None,
+        step_frequency: int | str | datetime.timedelta | None,
     ) -> list[int]:
-        """Convert step_start/step_end/step_frequency to step-axis indices."""
+        """Convert step_start/step_end/step_frequency to step-axis indices.
+
+        Values are as for :meth:`_step_to_index`: a number of hours, a string
+        with a unit (``"6h"``, ``"10m"``) or a ``datetime.timedelta``.
+        """
         steps = self.steps
         td = [s.astype("timedelta64[s]").astype(datetime.timedelta) for s in steps]
 
-        lo = datetime.timedelta(hours=int(step_start)) if step_start is not None else td[0]
-        hi = datetime.timedelta(hours=int(step_end)) if step_end is not None else td[-1]
-        freq = datetime.timedelta(hours=int(step_frequency)) if step_frequency is not None else None
+        lo = _step_to_timedelta(step_start) if step_start is not None else td[0]
+        hi = _step_to_timedelta(step_end) if step_end is not None else td[-1]
+        freq = _step_to_timedelta(step_frequency) if step_frequency is not None else None
+        if freq is not None and freq <= datetime.timedelta(0):
+            raise ValueError(f"step_frequency must be positive, got {step_frequency!r}")
 
         indices = [i for i, s in enumerate(td) if lo <= s <= hi]
 

@@ -277,6 +277,22 @@ class TestSteps:
         s = self._make_steps(start="6h", end="6h", frequency="6h")
         assert len(s) == 1
 
+    def test_whole_hours_as_bare_numbers(self):
+        s = self._make_steps(start=6, end=30, frequency=3)
+        arr = np.array(s).astype("timedelta64[h]").astype(int)
+        assert list(arr) == [6, 9, 12, 15, 18, 21, 24, 27, 30]
+
+    def test_sub_hourly_steps(self):
+        s = self._make_steps(start="0h", end="1h", frequency="10m")
+        arr = np.array(s).astype("timedelta64[m]").astype(int)
+        assert list(arr) == [0, 10, 20, 30, 40, 50, 60]
+
+    def test_sub_minute_steps_rejected(self):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="whole number of minutes"):
+            self._make_steps(start="0h", end="1h", frequency="30s")
+
 
 # ---------------------------------------------------------------------------
 # Synthetic TrajectoriesZarr
@@ -486,7 +502,7 @@ class TestStepToIndex:
         assert self.ds._step_to_index("18") == 2
 
     def test_invalid_step_raises(self):
-        with pytest.raises(ValueError, match="step=999h"):
+        with pytest.raises(ValueError, match="step=999 .*not found"):
             self.ds._step_to_index(999)
 
     def test_steps_to_indices(self):
@@ -494,6 +510,54 @@ class TestStepToIndex:
 
     def test_steps_to_indices_scalar(self):
         assert self.ds._steps_to_indices(12) == [1]
+
+    def test_step_with_unit(self):
+        assert self.ds._step_to_index("18h") == 2
+        assert self.ds._step_to_index(datetime.timedelta(hours=24)) == 3
+        assert self.ds._step_to_index(np.int64(30)) == 4
+
+    def test_step_range_with_units(self):
+        assert self.ds._step_range_to_indices("12h", "24h", "12h") == [1, 3]
+
+
+class TestSubHourlyStepSelection:
+    """Selecting steps of a trajectories dataset with 10-minute steps."""
+
+    STEP_MINUTES = [0, 10, 20, 30, 40, 50, 60]
+
+    def setup_method(self):
+        self.group = make_trajectories_zarr(n_dates=2, n_steps=len(self.STEP_MINUTES), n_vars=2, n_cells=4)
+        steps = np.array([np.timedelta64(m, "m") for m in self.STEP_MINUTES])
+        self.group.create_array("steps", data=steps, compressors=None, overwrite=True)
+        self.ds = open_trajectories_zarr(self.group)
+
+    def test_step_frequency(self):
+        assert self.ds.step_frequency == datetime.timedelta(minutes=10)
+
+    def test_step_in_minutes(self):
+        assert self.ds._step_to_index("10m") == 1
+        assert self.ds._step_to_index(datetime.timedelta(minutes=50)) == 5
+
+    def test_whole_hours_still_hours(self):
+        assert self.ds._step_to_index(0) == 0
+        assert self.ds._step_to_index(1) == 6
+        assert self.ds._step_to_index("1h") == 6
+
+    def test_steps_in_minutes(self):
+        assert self.ds._steps_to_indices(["10m", "30m", 1]) == [1, 3, 6]
+
+    def test_step_range_in_minutes(self):
+        assert self.ds._step_range_to_indices(None, "30m", None) == [0, 1, 2, 3]
+        assert self.ds._step_range_to_indices("10m", None, "20m") == [1, 3, 5]
+        assert self.ds._step_range_to_indices(None, None, "30m") == [0, 3, 6]
+
+    def test_missing_step_raises(self):
+        with pytest.raises(ValueError, match="not found"):
+            self.ds._step_to_index("15m")
+
+    def test_non_positive_step_frequency_raises(self):
+        with pytest.raises(ValueError, match="must be positive"):
+            self.ds._step_range_to_indices(None, None, "0m")
 
 
 # ---------------------------------------------------------------------------
