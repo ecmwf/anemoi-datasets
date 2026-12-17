@@ -403,6 +403,11 @@ class MissingDataset(Forwards):
         return self._dates
 
     @property
+    def source_dates(self) -> NDArray[np.datetime64]:
+        """Returns the dates themselves: they are all missing, so none takes its data from another date."""
+        return self._dates
+
+    @property
     def missing(self) -> set[int]:
         """Returns the set of missing indices."""
         return self._missing

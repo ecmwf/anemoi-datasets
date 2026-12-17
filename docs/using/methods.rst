@@ -73,6 +73,12 @@ dtype:
 dates:
    The dataset's dates, as a NumPy vector of datetime64_ objects.
 
+source_dates:
+   For each date of the dataset, the date its data comes from, as a
+   NumPy vector of datetime64_ objects. This is the same as ``dates``,
+   except where a date takes its data from another date (see
+   :ref:`extrapolate_frequency`).
+
 frequency:
    The dataset's frequency (i.e., the delta between two consecutive
    dates) in hours.

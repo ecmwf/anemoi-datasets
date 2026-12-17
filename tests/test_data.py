@@ -2013,6 +2013,36 @@ def test_extend_and_fill_missing_dates() -> None:
                     assert row.tobytes() == stored[n].tobytes(), (fill, n)
 
 
+@mockup_open_zarr
+def test_fill_missing_dates_closest_up_or_down() -> None:
+    """A missing date halfway between two dates takes the later one, or the earlier one when asked."""
+    name = "missing-2021-2021-24h-o96-abcd"
+    missing = open_dataset(name)
+    assert 31 in missing.missing
+
+    assert (open_dataset(name, fill_missing_dates="closest")[31] == missing[32]).all()
+    assert (open_dataset(name, fill_missing_dates="closest", closest="up")[31] == missing[32]).all()
+    assert (open_dataset(name, fill_missing_dates="closest", closest="down")[31] == missing[30]).all()
+
+
+@mockup_open_zarr
+def test_start_and_end_dates_follow_the_dates() -> None:
+    """The first and last date of a selection, a concatenation or an extension are those of its dates."""
+    ds = open_dataset("test-2021-2023-6h-o96-abcd", start=2022, end=2022)
+    assert ds.start_date == ds.dates[0] == np.datetime64("2022-01-01T00:00:00")
+    assert ds.end_date == ds.dates[-1] == np.datetime64("2022-12-31T18:00:00")
+    assert ds.metadata_specific()["start_date"].startswith("2022-01-01T00")
+    assert ds.metadata_specific()["end_date"].startswith("2022-12-31T18")
+
+    ds = open_dataset(concat=["test-2021-2021-6h-o96-abcd", "test-2022-2022-6h-o96-abcd"])
+    assert ds.start_date == ds.dates[0] == np.datetime64("2021-01-01T00:00:00")
+    assert ds.end_date == ds.dates[-1] == np.datetime64("2022-12-31T18:00:00")
+
+    ds = open_dataset("test-2021-2021-6h-o96-abcd", extend_start="2020-12-30", extend_end="2022-01-02")
+    assert ds.start_date == ds.dates[0] < np.datetime64("2021-01-01T00:00:00")
+    assert ds.end_date == ds.dates[-1] > np.datetime64("2021-12-31T18:00:00")
+
+
 if __name__ == "__main__":
     for name, obj in list(globals().items()):
         if name.startswith("test_") and callable(obj):
