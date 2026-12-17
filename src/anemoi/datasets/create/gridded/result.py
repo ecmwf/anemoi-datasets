@@ -505,6 +505,9 @@ def _fields_metatata(variables: tuple[str, ...], cube: Any, units_seen: dict) ->
 
         other[current_variable]["units"] = units
 
+        if f.get("labels.anemoi_constant_in_time", default=False):
+            other[current_variable]["constant_in_time"] = True
+
         grib = {k: _raw_key(f, k, "parameter") for k in ("paramId", "shortName")}
         if any(grib.values()) and not computed:
             other[current_variable]["grib"] = grib

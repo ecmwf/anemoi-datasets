@@ -99,6 +99,13 @@ class GriddedOutput(OutputBase):
     Translated to a numcodecs compressor for Zarr format 2, which allows a single one. An empty list disables
     compression. If None, Blosc (lz4, compression level 5, byte shuffle) is used."""
 
+    static_fields: bool | list[str] = False
+    """Store constant-in-time fields once in a nested ``static/`` Zarr subgroup instead of repeating them
+    along the time axis. ``False`` (default) stores all variables in the root ``data`` array; ``True``
+    automatically places variables known at initialisation time to be constant in time (e.g. from
+    ``repeated_dates`` with ``mode: constant`` or constant computed forcings) in ``static/``; a list of
+    variable names explicitly selects which variables to store in ``static/``."""
+
     # Fixed value that the deprecated ``order_by`` field must match, if set.
     # Uses the old bare-key form that users would have written in recipes;
     # ``SimpleGriddedContext.order_by`` now uses ``metadata.``-prefixed keys

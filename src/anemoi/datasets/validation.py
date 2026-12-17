@@ -33,7 +33,7 @@ class GriddedValidator(Validator):
     def validate(self, path, ds, errors):
         # Check shape againts dates
         start, end, frequency = ds.start_date, ds.end_date, ds.frequency
-        size = ds.data.shape[0]
+        size = ds.shape[0]
         expected_size = ((end - start) // frequency) + 1
         if size != expected_size:
             errors.append(

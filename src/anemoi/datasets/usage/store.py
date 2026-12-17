@@ -229,9 +229,9 @@ class ZarrStore(Dataset):
 
         match layout:
             case "gridded":
-                from anemoi.datasets.usage.gridded.store import GriddedZarr
+                from anemoi.datasets.usage.gridded.store import open_gridded_zarr
 
-                return GriddedZarr(group, path, options=options).mutate()
+                return open_gridded_zarr(group, path, options=options)
 
             case "tabular":
                 from anemoi.datasets.usage.tabular.store import TabularZarr

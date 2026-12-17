@@ -127,7 +127,10 @@ class Join(Combined):
         NDArray[Any]
             The data for the slice.
         """
-        return np.stack([self[i] for i in range(*s.indices(self._len))])
+        indices = range(*s.indices(self._len))
+        if len(indices) == 0:
+            return np.empty((0,) + self.shape[1:], dtype=self.dtype)
+        return np.stack([self[i] for i in indices])
 
     @debug_indexing
     def __getitem__(self, n: FullIndex) -> NDArray[Any]:
@@ -286,6 +289,16 @@ class Join(Combined):
         for d in self.datasets:
             result = result | d.missing
         return result
+
+    @property
+    def constant_fields(self) -> list[str]:
+        """Get the constant fields across all joined datasets."""
+        is_constant: dict[str, bool] = {}
+        for d in self.datasets:
+            const = set(d.constant_fields)
+            for v in d.variables:
+                is_constant[v] = v in const
+        return sorted(v for v, c in is_constant.items() if c and v in self.name_to_index)
 
     def tree(self) -> Node:
         """Get the tree representation of the dataset.
