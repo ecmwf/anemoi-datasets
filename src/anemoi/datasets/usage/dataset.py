@@ -317,6 +317,12 @@ class Dataset(ABC, Sized):
             rolling_average = kwargs.pop("rolling_average")
             return RollingAverage(self, rolling_average)._subset(**kwargs).mutate()
 
+        if "block_rolling_average" in kwargs:
+            BlockRollingAverage = self.usage_factory_load("BlockRollingAverage")
+
+            block_rolling_average = kwargs.pop("block_rolling_average")
+            return BlockRollingAverage(self, block_rolling_average)._subset(**kwargs).mutate()
+
         # Keep last
         if "shuffle" in kwargs:
             Subset = self.usage_factory_load("Subset")
