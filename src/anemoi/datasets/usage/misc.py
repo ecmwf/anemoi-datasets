@@ -591,6 +591,19 @@ def _open_dataset(*args: Any, options: Options = None, **kwargs: Any) -> "Datase
     if len(sets) > 1:
         from anemoi.datasets.usage.trajectories.join import is_trajectory
 
+        if all(is_trajectory(d) for d in sets):
+            same_base_dates = all(np.array_equal(sets[0].base_dates, d.base_dates) for d in sets[1:])
+
+            if not same_base_dates:
+                from anemoi.datasets.usage.trajectories.concat import TrajectoryConcat
+
+                if "adjust" in kwargs:
+                    raise ValueError("Cannot use 'adjust' without specifying 'concat' or 'join'")
+
+                datasets = TrajectoryConcat.check_dataset_compatibility(sets)
+
+                return TrajectoryConcat(datasets, options)._subset(**kwargs)
+
         if any(is_trajectory(d) for d in sets):
             # A mix containing at least one trajectories dataset is overlaid
             # along the variable axis: gridded members are broadcast onto the

@@ -40,6 +40,10 @@ attempt to combine them:
 -  If the datasets have the same dates, ensemble dimension and grids,
    the package will combine using join_.
 
+For trajectory datasets, the base-date axis is used to distinguish
+concatenation from joining. Use explicit ``concat`` when adjusting
+temporal grids or filling gaps.
+
 .. _concat:
 
 ********
@@ -80,6 +84,27 @@ You can also turn off checks for individual variables by setting:
 
 .. literalinclude:: code/combining_concat_check_vars_.py
 
+
+Trajectory datasets use the same ``concat`` syntax, concatenating
+along the base-date axis while preserving the forecast-step dimension.
+
+.. code-block:: python
+
+    ds = open_dataset(
+        concat=["trajectories-2024.zarr", "trajectories-2025.zarr"],
+    )
+
+Base dates must be ordered, non-overlapping and regularly spaced.
+With ``adjust="frequency"``, datasets are subsampled onto a common
+regular base-date grid and their forecast steps are reduced to a common
+regularly spaced subset, without interpolation.
+
+The ``fill_missing_gaps=True`` option represents gaps as missing base
+dates. Existing missing base dates are also preserved.
+
+As for gridded datasets, statistics are taken from the first dataset.
+Tendency statistics also come from the first dataset, using the
+selected step frequency as the default delta.
 
 .. _join:
 

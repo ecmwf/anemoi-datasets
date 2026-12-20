@@ -311,6 +311,22 @@ def concat_factory(args: tuple[Any, ...], kwargs: dict, options: Options) -> Con
     if len(datasets) == 1:
         return datasets[0]._subset(**kwargs)
 
+    from anemoi.datasets.usage.trajectories.join import is_trajectory
+
+    if any(is_trajectory(d) for d in datasets):
+        from anemoi.datasets.usage.trajectories.concat import TrajectoryConcat
+
+        if not all(is_trajectory(d) for d in datasets):
+            raise ValueError("Cannot concatenate gridded and trajectory datasets")
+
+        from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
+
+        datasets, kwargs = _trajectory_auto_adjust(datasets, kwargs)
+
+        datasets = TrajectoryConcat.check_dataset_compatibility(datasets, fill_missing_gaps)
+
+        return TrajectoryConcat(datasets, options)._subset(**kwargs)
+
     datasets, kwargs = _auto_adjust(datasets, kwargs)
 
     datasets = Concat.check_dataset_compatibility(datasets, fill_missing_gaps)
