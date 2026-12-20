@@ -10,19 +10,26 @@
 import numpy as np
 import pytest
 import xarray as xr
+from earthkit.data.readers.xarray.coordinates import (
+    DateCoordinate,
+    EnsembleCoordinate,
+    LatitudeCoordinate,
+    LevelCoordinate,
+    LongitudeCoordinate,
+    ScalarCoordinate,
+    StepCoordinate,
+    TimeCoordinate,
+    UnsupportedCoordinate,
+    XCoordinate,
+    YCoordinate,
+)
+from earthkit.data.readers.xarray.flavour import DefaultCoordinateGuesser
 
-from anemoi.datasets.create.sources.xarray_support.coordinates import DateCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import EnsembleCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import LatitudeCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import LevelCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import LongitudeCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import ScalarCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import StepCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import TimeCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import UnsupportedCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import XCoordinate
-from anemoi.datasets.create.sources.xarray_support.coordinates import YCoordinate
-from anemoi.datasets.create.sources.xarray_support.flavour import DefaultCoordinateGuesser
+from anemoi.datasets.create.sources.xarray import _patch_height_level_coordinate
+
+# The guesser is earthkit-data's, plus the 'standard_name: height' rule (#707)
+# that anemoi-datasets patches in (see _patch_height_level_coordinate).
+_patch_height_level_coordinate()
 
 
 def create_ds(var_name, standard_name, long_name, units, coord_length=5):

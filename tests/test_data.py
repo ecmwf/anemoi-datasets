@@ -9,38 +9,34 @@
 
 
 import datetime
+import itertools
 import os
 from collections.abc import Callable
-from functools import cache
-from functools import wraps
+from functools import cache, wraps
 from typing import Any
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 import rich
 import zarr
-from anemoi.utils.dates import frequency_to_string
-from anemoi.utils.dates import frequency_to_timedelta
+from anemoi.utils.dates import frequency_to_string, frequency_to_timedelta
 
+from anemoi.datasets import MissingDateError, open_dataset
 from anemoi.datasets import __version__ as _anemoi_datasets_version
-from anemoi.datasets import open_dataset
-from anemoi.datasets.misc.testing import FastGroup
-from anemoi.datasets.misc.testing import default_test_indexing
+from anemoi.datasets.misc.testing import FastGroup, default_test_indexing
 from anemoi.datasets.usage.common.rename import Rename
+from anemoi.datasets.usage.dataset import Dataset
 from anemoi.datasets.usage.gridded.concat import Concat
 from anemoi.datasets.usage.gridded.ensemble import Ensemble
-from anemoi.datasets.usage.gridded.grids import Cutout
-from anemoi.datasets.usage.gridded.grids import GridsBase
+from anemoi.datasets.usage.gridded.grids import Cutout, GridsBase
 from anemoi.datasets.usage.gridded.join import Join
 from anemoi.datasets.usage.gridded.masked import Masking
 from anemoi.datasets.usage.gridded.select import Select
 from anemoi.datasets.usage.gridded.statistics import Statistics
 from anemoi.datasets.usage.gridded.store import GriddedZarr
 from anemoi.datasets.usage.gridded.subset import Subset
-from anemoi.datasets.usage.misc import as_first_date
-from anemoi.datasets.usage.misc import as_last_date
+from anemoi.datasets.usage.misc import as_first_date, as_last_date
 
 VALUES = 10
 
@@ -111,6 +107,7 @@ def create_zarr(
     ensemble: int | None = None,
     grids: int | None = None,
     missing: bool = False,
+    dtype: np.dtype = np.float64,
 ) -> zarr.Group:
     """Create a Zarr dataset.
 
@@ -136,6 +133,8 @@ def create_zarr(
         Number of grids, by default None.
     missing : bool, optional
         Whether to include missing dates, by default False.
+    dtype : np.dtype, optional
+        Data type of the data array, by default np.float64.
 
     Returns
     -------
@@ -156,7 +155,7 @@ def create_zarr(
     ensembles = ensemble if ensemble is not None else 1
     values = grids if grids is not None else VALUES
 
-    data = np.zeros(shape=(len(dates), len(vars), ensembles, values))
+    data = np.zeros(shape=(len(dates), len(vars), ensembles, values), dtype=dtype)
 
     for i, date in enumerate(dates):
         for j, var in enumerate(vars):
@@ -167,22 +166,22 @@ def create_zarr(
         "data",
         data=data,
         chunks=data.shape,
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         "dates",
         data=dates,
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         "latitudes",
         data=np.array([x + values for x in range(values)]),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         "longitudes",
         data=np.array([x + values for x in range(values)]),
-        compressor=None,
+        compressors=None,
     )
 
     root.attrs["frequency"] = frequency_to_string(frequency)
@@ -191,6 +190,10 @@ def create_zarr(
 
     root.attrs["data_request"] = {"grid": 1, "area": "g", "param_level": {}}
     root.attrs["variables_metadata"] = {v: {} for v in vars}
+    root.attrs["origins"] = {
+        "version": 1,
+        "origins": [{"variables": [v], "origin": {"type": "source", "name": "test", "param": v, "k": k}} for v in vars],
+    }
 
     if missing:
         missing_dates = []
@@ -207,22 +210,22 @@ def create_zarr(
     root.create_array(
         "mean",
         data=np.mean(data, axis=0),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         "stdev",
         data=np.std(data, axis=0),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         "maximum",
         data=np.max(data, axis=0),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         "minimum",
         data=np.min(data, axis=0),
-        compressor=None,
+        compressors=None,
     )
 
     # Statistics tendencies: simple finite differences along the time axis for the
@@ -237,22 +240,22 @@ def create_zarr(
     root.create_array(
         f"statistics_tendencies_{delta}_mean",
         data=np.mean(tendencies, axis=(0, 2, 3)),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         f"statistics_tendencies_{delta}_stdev",
         data=np.std(tendencies, axis=(0, 2, 3)),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         f"statistics_tendencies_{delta}_maximum",
         data=np.max(tendencies, axis=(0, 2, 3)),
-        compressor=None,
+        compressors=None,
     )
     root.create_array(
         f"statistics_tendencies_{delta}_minimum",
         data=np.min(tendencies, axis=(0, 2, 3)),
-        compressor=None,
+        compressors=None,
     )
 
     root.attrs["field_shape"] = field_shape
@@ -1549,7 +1552,6 @@ def test_masking() -> None:
         patch("anemoi.datasets.usage.gridded.masked.np.load", return_value=test_mask),
         patch("anemoi.datasets.usage.gridded.masked.Path.exists", return_value=True),
     ):
-
         test = DatasetTester("test-2021-2022-6h-o96-abcd", mask="./test_mask.npy")
         test.run(
             expected_class=Masking,
@@ -1879,6 +1881,136 @@ def test_cutout_masks_save_is_atomic_on_error(tmp_path, monkeypatch):
     # A failed save leaves neither a corrupt cache file nor a leftover temp file.
     assert not masks_path.exists()
     assert list(tmp_path.iterdir()) == []
+
+
+FLOAT32_WHOLE_DATES = "test-2021-2021-24h-o96-xyz-2-2"
+
+
+def chunked_zarr(name: str, mode: str) -> zarr.Group:
+    """Create a mock dataset as a real zarr store with several chunks along every axis.
+
+    ``FLOAT32_WHOLE_DATES`` is stored as compressed float32 with one chunk per date instead, so
+    that a join with it mixes dtypes and its reads cover whole chunks.
+    """
+    root = zarr_from_str(name, mode)
+    root = getattr(root, "_group", root)
+    data = root["data"][:]
+    del root["data"]
+    if name.removesuffix(".zarr") == FLOAT32_WHOLE_DATES:
+        data = data.astype(np.float32)
+        root.create_array("data", data=data, chunks=(1,) + data.shape[1:])
+    else:
+        root.create_array("data", data=data, chunks=(4, 2, 1, 4), compressors=None)
+    return root
+
+
+@mockup_open_zarr
+def test_join_reads_like_concatenated_members() -> None:
+    """Test that a join returns the concatenation of its members, for zarr stores and wrapped members."""
+    first = "test-2021-2021-24h-o96-abcd-1-2"
+    cases = [
+        [first, "test-2021-2021-24h-o96-efg-2-2"],
+        [first, dict(dataset="test-2021-2021-24h-o96-efgh-2-2", select=["h", "e", "f"])],
+        [first, "missing-2021-2021-24h-o96-efg-2-2"],
+        [first, FLOAT32_WHOLE_DATES],
+    ]
+    dates = [slice(1, 4), slice(2, 20, 3), 5, -300, [3, 1, 7]]
+    variables = [slice(None), 5, -1, slice(1, 6, 2), [6, 0]]
+    members = [slice(None), 1, [1, 0]]
+    grid = [slice(None), 3, slice(2, 8, 3), [9, 0, 4]]
+    indices = [(slice(1, 30),), (2, 4), (slice(10, 10),)]
+    for index in itertools.product(dates, variables, members, grid):
+        lists = sum(isinstance(i, list) for i in index)
+        if lists == 0 or (lists == 1 and not any(isinstance(i, int) for i in index)):
+            indices.append(index)
+
+    with patch("zarr.open", chunked_zarr):
+        for case in cases:
+            ds = open_dataset(join=case)
+            assert isinstance(ds, Join), ds
+            full = np.full(ds.shape, np.nan, dtype=ds.dtype)
+            for n in set(range(len(ds))) - ds.missing:
+                full[n] = np.concatenate([d[n] for d in ds.datasets])
+
+            for index in indices:
+                result, expected = ds[index], full[index]
+                assert result.shape == expected.shape and result.dtype == expected.dtype, (case, index)
+                assert result.tobytes() == expected.tobytes(), (case, index)
+
+        with pytest.raises(MissingDateError):
+            open_dataset(join=cases[2])[30:33, :]
+
+        # Zarr stores decode straight into the joined array, without the generic fallback.
+        ds = open_dataset(join=cases[0])
+        expected = np.concatenate([d[1:6, :, :, 2:9] for d in ds.datasets], axis=1)
+        with patch.object(Dataset, "_read_into", side_effect=AssertionError):
+            assert ds[1:6, :, :, 2:9].tobytes() == expected.tobytes()
+
+
+@mockup_open_zarr
+def test_fill_missing_dates_at_the_edges() -> None:
+    """Test filling missing dates with no available date on one side."""
+    base = open_dataset("test-2021-2021-24h-o96-abcd")
+    extended = dict(dataset="test-2021-2021-24h-o96-abcd", extend_start="2020-12-30", extend_end="2022-01-02")
+
+    closest = open_dataset(extended, fill_missing_dates="closest")
+    assert len(closest) == len(base) + 4
+    for n in (0, 1, 2):
+        assert (closest[n] == base[0]).all()
+    for n in (-1, -2, -3):
+        assert (closest[n] == base[-1]).all()
+    assert (closest[1:4] == base[[0, 0, 1]]).all()
+
+    # The first date is missing in the store itself.
+    missing = open_dataset("missing-2021-2021-24h-o96-abcd")
+    closest = open_dataset("missing-2021-2021-24h-o96-abcd", fill_missing_dates="closest")
+    assert (closest[0] == missing[1]).all()
+
+    # Extend over a store that has missing dates (the first of each month).
+    closest = open_dataset(
+        dict(dataset="missing-2021-2021-24h-o96-abcd", extend_end="2022-01-02"), fill_missing_dates="closest"
+    )
+    assert (closest[31] == missing[32]).all()
+    assert (closest[-1] == missing[-1]).all()
+    assert (closest[30:33] == np.stack([missing[30], missing[32], missing[32]])).all()
+
+    interpolate = open_dataset(extended, fill_missing_dates="interpolate")
+    for n in (0, -1):
+        with pytest.raises(MissingDateError):
+            interpolate[n]
+
+    interpolate = open_dataset("missing-2021-2021-24h-o96-abcd", fill_missing_dates="interpolate")
+    assert (interpolate[31] == (missing[30] + missing[32]) / 2).all()
+    with pytest.raises(MissingDateError):
+        interpolate[0]
+
+
+@mockup_open_zarr
+def test_extend_and_fill_missing_dates() -> None:
+    """Test that extending a dataset keeps its missing dates, so that they are filled."""
+    main = "test-2021-2021-24h-o96-efgh-1-2"
+    member = dict(dataset="missing-2021-2021-24h-o96-abcd-1-2", extend_start="2020-12-30", extend_end="2022-01-02")
+    ds = open_dataset(member)
+    raises = set()
+    for n in range(len(ds)):
+        try:
+            ds[n]
+        except MissingDateError:
+            raises.add(n)
+    assert ds.missing == raises
+
+    # A member of a join, like a forcing series extended to the dates of the main dataset.
+    member = dict(member, start="2021-01-01", end="2021-06-30")
+    stored = open_dataset(member)
+    for fill in ("closest", "nan"):
+        ds = open_dataset(join=[dict(dataset=main, end="2021-06-30"), dict(member, fill_missing_dates=fill)])
+        for dates in (range(27, 33), range(170, 181)):
+            result = ds[dates.start : dates.stop, :, :, :]
+            for n, row in zip(dates, result[:, 4:]):
+                if n in stored.missing:
+                    assert fill == "closest" or np.isnan(row).all(), (fill, n)
+                else:
+                    assert row.tobytes() == stored[n].tobytes(), (fill, n)
 
 
 if __name__ == "__main__":

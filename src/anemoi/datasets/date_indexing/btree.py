@@ -13,15 +13,13 @@ import logging
 from functools import cached_property
 
 import numpy as np
-import zarr
 from lru import LRU
 
+from anemoi.datasets.compat import zarr_open
 from anemoi.datasets.epochs import epoch_to_date
 
-from ..buffering import RandomReadBuffer
-from ..buffering import WriteBehindBuffer
-from . import DateIndexing
-from . import date_indexing_registry
+from ..buffering import RandomReadBuffer, WriteBehindBuffer
+from . import DateIndexing, date_indexing_registry
 from .ranges import DateRange
 
 LOG = logging.getLogger(__name__)
@@ -106,7 +104,7 @@ class ZarrBTree:
 
         if isinstance(path, str):
             # Open or create Zarr store
-            self.store = zarr.open_group(self.path, mode=mode)
+            self.store = zarr_open(self.path, mode)
         else:
             self.store = path
 
@@ -121,7 +119,6 @@ class ZarrBTree:
             self.chunk_sizes = self.pages.attrs["chunk_sizes"]
             LOG.info(f"Opened existing B-tree with page size {self.page_size} and max entries {self.max_entries}")
         else:
-
             # Single array stores all pages:
             # Column layout: [is_node, count, left, right,
             #                 key0, val0_a, val0_b, key1, val1_a, val1_b, ..., keyN, valN_a, valN_b]

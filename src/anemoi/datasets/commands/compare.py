@@ -12,8 +12,7 @@ import itertools
 import logging
 import math
 import os
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import numpy as np
@@ -30,6 +29,9 @@ LOG = logging.getLogger(__name__)
 
 MAX_MEMORY_PER_WORKER = 2 * 1024 * 1024 * 1024  # 2 GB per CPU core
 
+COORDINATES = ("latitudes", "longitudes")
+COORDINATES_ATOL = 1e-9
+
 
 class _Error:
     fatal = True
@@ -39,7 +41,6 @@ class _Error:
 
 
 class Added(_Error):
-
     fatal = False
 
     def __repr__(self):
@@ -47,7 +48,6 @@ class Added(_Error):
 
 
 class MissingOK(_Error):
-
     fatal = False
 
     def __repr__(self):
@@ -55,19 +55,16 @@ class MissingOK(_Error):
 
 
 class Missing(_Error):
-
     def __repr__(self):
         return f"❌ {self.message}"
 
 
 class Error(_Error):
-
     def __repr__(self):
         return f"❗ {self.message}"
 
 
 class Warning(_Error):
-
     fatal = False
 
     def __repr__(self):
@@ -122,12 +119,11 @@ def _compare_arrays_partial(
         rtol = tolerance
         atol = tolerance * max(np.nanmax(np.abs(a)), np.nanmax(np.abs(b)))
         if np.allclose(a, b, rtol=rtol, atol=atol, equal_nan=True):
-
             return True
 
     close = "close" if np.allclose(a, b, equal_nan=True) else "different"
 
-    errors.error(f"🧮 {path}: arrays are {close} {a[:]}, {b[:]} {a[:]-b[:]}")
+    errors.error(f"🧮 {path}: arrays are {close} {a[:]}, {b[:]} {a[:] - b[:]}")
     return False
 
 
@@ -169,7 +165,6 @@ def _compare_arrays(errors, a: zarr.Array, b: zarr.Array, path: str, tolerance=1
     LOG.info(f"Comparing large arrays {path} using {max_workers} workers")
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-
         tasks = []
         starts = itertools.product(*(range(0, s, step) for s, step in zip(a.shape, buffer_shape)))
         for start in tqdm.tqdm(list(starts), desc=f"Comparing {path}"):
@@ -185,6 +180,18 @@ def _compare_arrays(errors, a: zarr.Array, b: zarr.Array, path: str, tolerance=1
                 pbar.update(1)
 
         return True
+
+
+def _compare_coordinates(errors, a: zarr.Array, b: zarr.Array, path: str) -> None:
+    """Compare two coordinate arrays, allowing for platform-dependent rounding."""
+    a = a[:]
+    b = b[:]
+
+    if np.allclose(a, b, rtol=0, atol=COORDINATES_ATOL, equal_nan=True):
+        return
+
+    close = "close" if np.allclose(a, b, equal_nan=True) else "different"
+    errors.error(f"🧮 {path}: arrays are {close} {a}, {b} {a - b}")
 
 
 def _compare_zarrs(errors, reference, actual, data, *path) -> None:
@@ -221,7 +228,6 @@ def _compare_zarrs(errors, reference, actual, data, *path) -> None:
     actual_arrays = list(actual.keys())
 
     for key in sorted(set(reference_arrays) | set(actual_arrays)):
-
         if key not in actual_arrays:
             if ".".join(path + (key,)) in IGNORE_MISSINGS:
                 errors.missing_ok(f"🧮 {'.'.join(path)}.{key}")
@@ -258,11 +264,23 @@ def _compare_zarrs(errors, reference, actual, data, *path) -> None:
 
         is_statistic = key.startswith("statistics_") or key in STATISTICS
 
-        if "stdev" in key:
+        if key in COORDINATES:
+            _compare_coordinates(errors, a, b, f"{'.'.join(path)}.{key}")
+        elif "stdev" in key:
             # extend tolerance for standard deviation comparisons
             _compare_arrays(errors, a, b, f"{'.'.join(path)}.{key}", tolerance=1e-5, close_ok=is_statistic)
         else:
             _compare_arrays(errors, a, b, f"{'.'.join(path)}.{key}", close_ok=is_statistic)
+
+
+def _same_units(reference: str, actual: str) -> bool:
+    """Whether two unit strings denote the same unit, e.g. 'K' and 'kelvin'."""
+    from earthkit.utils.units.units import Units
+
+    try:
+        return Units.from_any(reference) == Units.from_any(actual)
+    except Exception:  # a string earthkit cannot read as a unit
+        return False
 
 
 def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
@@ -277,6 +295,11 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
         "metadata.version",
         "metadata.order_by",
         "metadata.recipe.output.order_by",
+        # remapping templates changed from bare {key} to {metadata.key} form
+        # when migrating to earthkit-data 1.0; ignore the stored template strings
+        # so that references created before this change keep matching.
+        "metadata.remapping",
+        "metadata.recipe.build.remapping",
         "metadata.recipe.build.validate_date_ranges",
     ]
 
@@ -299,7 +322,6 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
         reference_keys = set(reference.keys())
         actual_keys = set(actual.keys())
         for k in sorted(reference_keys | actual_keys):
-
             if k not in reference_keys:
                 errors.added(f"🏷️ {'.'.join(path)}.{k}")
                 continue
@@ -346,6 +368,13 @@ def _compare_dot_zattrs(errors, reference: dict, actual: dict, *path) -> None:
                     return
             except (ValueError, TypeError):
                 pass
+
+            # Units are compared as units, not strings ('K' == 'kelvin'), but only under a
+            # 'units' key: elsewhere Units.from_any would equate e.g. the variable 'd' with 'day'.
+            # Still reported, as a non-fatal warning, so a change of spelling is visible.
+            if path and path[-1] == "units" and _same_units(reference, actual):
+                errors.warning(f"🏷️ {'.'.join(path)} {reference=} != {actual=} (equivalent units)")
+                return
 
         msg = f"🏷️ {'.'.join(path)} {reference=} ({type(reference)}) != {actual=} ({type(actual)})"
         errors.error(msg)

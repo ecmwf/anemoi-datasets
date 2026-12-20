@@ -11,17 +11,15 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
+import earthkit.data as ekd
 import planetary_computer
 import pystac
 import pystac_client
-from earthkit.data.core.fieldlist import FieldList
-from earthkit.data.core.fieldlist import MultiFieldList
 
 from anemoi.datasets.create.types import DateList
 
 from . import source_registry
-from .xarray import XarraySourceBase
-from .xarray_support import load_one
+from .xarray import XarraySourceBase, load_one
 
 _MEDIA_TYPE_XR_ENGINES = {
     "application/vnd+zarr": "zarr",
@@ -79,14 +77,15 @@ class PlanetaryComputerSource(XarraySourceBase):
         if isinstance(loglevel, (str, int)):
             logging.getLogger("azure").setLevel(loglevel)
 
-        catalog = pystac_client.Client.open(
-            f"https://planetarycomputer.microsoft.com/api/stac/{version}/",
-            modifier=planetary_computer.sign_inplace,
-        )
+        # No signing modifier: it would sign every asset of the collection, and an
+        # unrelated broken asset (e.g. era5-pds "geoparquet-items") would fail the build.
+        # Only the assets that are actually read are signed below.
+        catalog = pystac_client.Client.open(f"https://planetarycomputer.microsoft.com/api/stac/{version}/")
         collection = catalog.get_collection(data_catalog_id)
 
         # singlepart collections have a collection-level asset with key "zarr-abfs"
         if asset := collection.assets.get("zarr-abfs"):
+            asset = planetary_computer.sign(asset)
             self.options = {
                 **kwargs.pop("options", {}),
                 "storage_options": asset.extra_fields.get("xarray:storage_options"),
@@ -154,17 +153,18 @@ class PlanetaryComputerSource(XarraySourceBase):
             for sk in stac_keys or item.assets:
                 if sk in item.assets:
                     # kwargs per item to enable different locations and / or options
-                    abfs_uri, open_kwargs = _resolve_asset(item.assets[sk])
+                    # sign only the selected asset, not the whole item
+                    abfs_uri, open_kwargs = _resolve_asset(planetary_computer.sign(item.assets[sk]))
                     # item.datetime set for single-timestamp items
                     # None for range items that set start_datetime and end_datetime
                     uris[abfs_uri] = (open_kwargs, item.datetime)
 
         if not uris:
-            msg = f"No STAC items or assets found: collection={collection_id}, " f"search_params={search_params}"
+            msg = f"No STAC items or assets found: collection={collection_id}, search_params={search_params}"
             raise ValueError(msg)
         return uris
 
-    def execute(self, dates: DateList) -> FieldList | MultiFieldList:
+    def execute(self, dates: DateList) -> ekd.FieldList:
         """Execute data loading for given dates.
 
         Parameters
@@ -174,7 +174,7 @@ class PlanetaryComputerSource(XarraySourceBase):
 
         Returns
         -------
-        earthkit.data.FieldList | earthkit.data.MultiFieldList
+        ekd.FieldList
             Loaded data field(s).
 
         """
@@ -204,7 +204,7 @@ class PlanetaryComputerSource(XarraySourceBase):
                     **self.kwargs,
                 ),
             )
-        return MultiFieldList(result)
+        return ekd.concat(*result)
 
 
 def _signed_url_to_abfs(url: str) -> tuple[str, dict]:

@@ -17,8 +17,7 @@ from numpy.typing import NDArray
 
 from anemoi.datasets.create.intervals import SignedInterval
 
-from .writers import write_accumulated_field_with_valid_time
-from .writers import write_accumulated_forecast_field
+from .writers import write_accumulated_field_with_valid_time, write_accumulated_forecast_field
 
 LOG = logging.getLogger(__name__)
 
@@ -59,16 +58,12 @@ class Accumulator:
         Note: values have been extracted from field before the call to `compute`,
         so values are read from field only once.
 
-        Parameters:
+        Parameters
         ----------
-        field: Any
-            An earthkit-data-like field
-        values: NDArray
+        values : NDArray
             Values from the field, will be added to the held values array
-
-        Return
-        ------
-        None
+        interval : SignedInterval
+            The interval the values are accumulated over
         """
 
         def match_interval(interval: SignedInterval, lst: list[SignedInterval]) -> bool:

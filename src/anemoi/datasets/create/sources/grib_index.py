@@ -18,14 +18,13 @@ from typing import Any
 
 import earthkit.data as ekd
 import tqdm
-from anemoi.transform.fields import new_field_from_grid
-from anemoi.transform.flavour import RuleBasedFlavour
+from anemoi.transform.fields import new_field_from_latitudes_longitudes
 from anemoi.transform.grids import grid_registry
 from cachetools import LRUCache
-from earthkit.data.indexing.fieldlist import FieldArray
+from earthkit.data import SimpleFieldList
 
-from anemoi.datasets.create.arguments import Intervals
-from anemoi.datasets.create.arguments import ValidDates
+from anemoi.datasets.create.arguments import Intervals, ValidDates
+from anemoi.datasets.create.flavour import RuleBasedFlavour
 
 from ..source import Source
 from . import source_registry
@@ -36,6 +35,22 @@ KEYS1 = ("class", "type", "stream", "expver", "levtype")
 KEYS2 = ("shortName", "paramId", "level", "step", "number", "date", "time", "valid_datetime", "levelist")
 
 KEYS = KEYS1 + KEYS2
+
+
+def _safe_metadata(field: ekd.Field, key: str) -> Any:
+    """Retrieve a single GRIB metadata key, returning None when absent.
+
+    Datetime values are converted to ISO-format strings for consistent SQLite storage.
+    """
+    import datetime as _dt
+
+    try:
+        val = field.metadata(key)
+        if isinstance(val, _dt.datetime):
+            return val.isoformat()
+        return val
+    except (KeyError, Exception):
+        return None
 
 
 class GribIndex:
@@ -132,7 +147,7 @@ class GribIndex:
             _path_id INTEGER not null,
             _offset INTEGER not null,
             _length INTEGER not null,
-            {', '.join(f"{self._quote_column(key)} TEXT not null default ''" for key in columns)},
+            {", ".join(f"{self._quote_column(key)} TEXT not null default ''" for key in columns)},
             FOREIGN KEY(_path_id) REFERENCES paths(id))
         """)  # ,
 
@@ -143,12 +158,12 @@ class GribIndex:
 
         self.cursor.execute(f"""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_grib_index_all_keys
-        ON grib_index ({', '.join(self._quote_column(col) for col in columns)})
+        ON grib_index ({", ".join(self._quote_column(col) for col in columns)})
         """)
 
         for key in columns:
             self.cursor.execute(f"""
-            CREATE INDEX IF NOT EXISTS idx_grib_index_{key.replace(':', '_')}
+            CREATE INDEX IF NOT EXISTS idx_grib_index_{key.replace(":", "_")}
             ON grib_index ({self._quote_column(key)})
             """)
 
@@ -201,11 +216,10 @@ class GribIndex:
         assert self.update
 
         try:
-
             self.cursor.execute(
                 f"""
-            INSERT INTO grib_index ({', '.join(self._quote_column(k) for k in kwargs.keys())})
-            VALUES ({', '.join('?' for _ in kwargs)})
+            INSERT INTO grib_index ({", ".join(self._quote_column(k) for k in kwargs.keys())})
+            VALUES ({", ".join("?" for _ in kwargs)})
             """,
                 tuple(kwargs.values()),
             )
@@ -271,12 +285,12 @@ class GribIndex:
 
         self.cursor.execute(f"""
         CREATE UNIQUE INDEX IF NOT EXISTS idx_grib_index_all_keys
-        ON grib_index ({', '.join(self._quote_column(col) for col in all_columns)})
+        ON grib_index ({", ".join(self._quote_column(col) for col in all_columns)})
         """)
 
         for key in all_columns:
             self.cursor.execute(f"""
-            CREATE INDEX IF NOT EXISTS idx_grib_index_{key.replace(':', '_')}
+            CREATE INDEX IF NOT EXISTS idx_grib_index_{key.replace(":", "_")}
             ON grib_index ({self._quote_column(key)})
             """)
 
@@ -290,14 +304,13 @@ class GribIndex:
         """
         path_id = self._path_id(path)
 
-        fields = ekd.from_source("file", path)
+        fields = ekd.from_source("file", path).to_fieldlist()
         if self.flavour is not None:
             fields = self.flavour.map(fields)
 
         for i, field in enumerate(tqdm.tqdm(fields, leave=False)):
-
-            keys = field.metadata(namespace="mars").copy()
-            keys.update({k: field.metadata(k, default=None) for k in self.keys})
+            keys = (field.get(collections="metadata.mars") or {}).copy()
+            keys.update({k: _safe_metadata(field, k) for k in self.keys})
 
             keys.setdefault("param", keys.get("shortName", keys.get("paramId")))
 
@@ -305,9 +318,9 @@ class GribIndex:
 
             if keys.get("param") in (0, "unknown"):
                 param = (
-                    field.metadata("discipline", default=None),
-                    field.metadata("parameterCategory", default=None),
-                    field.metadata("parameterNumber", default=None),
+                    _safe_metadata(field, "discipline"),
+                    _safe_metadata(field, "parameterCategory"),
+                    _safe_metadata(field, "parameterNumber"),
                 )
                 if param not in self.warnings:
                     self._unknown(path, field, i, param)
@@ -464,24 +477,18 @@ class GribIndex:
             except ValueError:
                 return s
 
-        LOG.warning(
-            f"Unknown param for message {i+1} in {path} at offset {int(field.metadata('offset', default=None))}"
-        )
-        LOG.warning(
-            f"shortName/paramId: {field.metadata('shortName', default=None)}/{field.metadata('paramId', default=None)}"
-        )
-        name = field.metadata("parameterName", default=None)
-        units = field.metadata("parameterUnits", default=None)
+        LOG.warning(f"Unknown param for message {i + 1} in {path} at offset {int(_safe_metadata(field, 'offset'))}")
+        LOG.warning(f"shortName/paramId: {_safe_metadata(field, 'shortName')}/{_safe_metadata(field, 'paramId')}")
+        name = _safe_metadata(field, "parameterName")
+        units = _safe_metadata(field, "parameterUnits")
         LOG.warning(f"Discipline/category/parameter: {param} ({name}, {units})")
-        LOG.warning(f"grib_copy -w count={i+1} {path} tmp.grib")
+        LOG.warning(f"grib_copy -w count={i + 1} {path} tmp.grib")
 
         info = self._paramdb(discipline=param[0], category=param[1])
         found = set()
         if info is not None:
             for n in tqdm.tqdm(info, desc="Scanning parameter database"):
-
                 for p in self._param_grib2_info(n["id"]):
-
                     keys = {k["name"]: _(k["value"]) for k in p["keys"]}
                     if keys.get("parameterNumber") == param[2]:
                         found.add(n["id"])
@@ -611,35 +618,40 @@ class GribIndexSource(Source):
         self.grid = grid_registry.from_config(grid_definition) if grid_definition else None
         self.request = kwargs
 
-    def execute_valid_dates(self, dates: ValidDates) -> FieldArray:
+    def execute_valid_dates(self, dates: ValidDates) -> SimpleFieldList:
         """Retrieve grib-indexed fields for a list of validity times."""
         full_requests = [(list(dates), self.request)]
         return self._run_requests(full_requests)
 
-    def execute_intervals(self, dates: Intervals) -> FieldArray:
+    def execute_intervals(self, dates: Intervals) -> SimpleFieldList:
         """Retrieve grib-indexed fields covering accumulation windows.
 
-        grib-index is valid-time indexed: each interval is resolved to its
-        validity time (``interval.max``) plus a ``step`` equal to the
-        accumulation period length. No basetime is involved — the
-        ``SignedInterval.base`` attribute is ignored here, which is why this
-        path does not go through ``Intervals.adjust_request``.
+        Each interval is resolved to its validity time (``interval.max``) plus:
+
+        - if the interval has a basetime (forecast archives, e.g. an
+          ``accumulated-from-previous-step`` covering): the model run as
+          ``date`` and ``time``. Together with the validity time, this
+          determines the step, so ``step`` is not part of the query.
+          ``time`` follows the MARS integer convention (``0``, ``1200``),
+          which is how the index stores it.
+        - otherwise (validity-time indexed archives): a ``step`` equal to the
+          accumulation period length.
         """
         full_requests = []
         for interval in dates.intervals:
-            # grib-index is valid-time indexed; intervals must not carry a basetime.
-            assert interval.base is None, (
-                f"GribIndexSource received an interval with a basetime: {interval!r}. "
-                "grib-index resolves intervals by valid time only."
-            )
             self.context.trace(self.emoji, "interval:", interval)
             request = self.request.copy()
-            request["step"] = int((interval.end - interval.start).total_seconds() / 3600)
+            if interval.base is None:
+                request["step"] = int((interval.end - interval.start).total_seconds() / 3600)
+            else:
+                request["date"] = int(interval.base.strftime("%Y%m%d"))
+                request["time"] = int(interval.base.strftime("%H%M"))
+                request.pop("step", None)
             self.context.trace(self.emoji, "  request =", request)
             full_requests.append(([interval.max], request))
         return self._run_requests(full_requests)
 
-    def _run_requests(self, full_requests: list[tuple[list, dict]]) -> FieldArray:
+    def _run_requests(self, full_requests: list[tuple[list, dict]]) -> SimpleFieldList:
         """Factorise, trace, and run a list of ``(valid_dates, request)`` pairs."""
         index = GribIndex(self.indexdb)
 
@@ -651,15 +663,15 @@ class GribIndexSource(Source):
         result = []
         for valid_dates, request in full_requests:
             for grib in index.retrieve(valid_dates, **request):
-                field = ekd.from_source("memory", grib)[0]
+                field = ekd.from_source("memory", grib).to_fieldlist()[0]
                 if self.flavour:
                     field = self.flavour.apply(field)
                 result.append(field)
 
         if self.grid is not None:
-            result = [new_field_from_grid(field, self.grid) for field in result]
+            result = [new_field_from_latitudes_longitudes(field, *self.grid.latlon()) for field in result]
 
-        return FieldArray(result)
+        return SimpleFieldList(result)
 
 
 def factorise(lst):

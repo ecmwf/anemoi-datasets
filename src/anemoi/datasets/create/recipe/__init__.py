@@ -9,35 +9,24 @@
 
 import json
 import logging
-from typing import TYPE_CHECKING
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
-from pydantic import BaseModel
-from pydantic import ConfigDict
-from pydantic import Field
-from pydantic import model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .action import Action
 from .build import Build
-from .dates import BaseDates
-from .dates import Dates
-from .dates import Steps
-from .output import GriddedOutput
-from .output import Output
-from .output import TabularOutput
-from .output import TrajectoriesOutput
+from .dates import BaseDates, Dates, Steps
+from .output import GriddedOutput, Output, TabularOutput, TrajectoriesOutput
 from .statistics import Statistics
 
 if TYPE_CHECKING:
-    from anemoi.datasets.dates.groups import Groups
-    from anemoi.datasets.dates.groups import TrajectoryGroups
+    from anemoi.datasets.dates.groups import Groups, TrajectoryGroups
 
 LOG = logging.getLogger(__name__)
 
 
 class Recipe(BaseModel):
-
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
 
     @model_validator(mode="before")
@@ -63,9 +52,36 @@ class Recipe(BaseModel):
             build.setdefault("group_by", group_by)
             data = {**data, "dates": dates, "build": build}
             LOG.warning(
-                "'dates.group_by' is deprecated; use 'build.group_by'. " "Moved group_by=%r to build.group_by.",
+                "'dates.group_by' is deprecated; use 'build.group_by'. Moved group_by=%r to build.group_by.",
                 group_by,
             )
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_output_format(cls, data: Any) -> Any:
+        """Move a layout given as the legacy ``output.format`` to ``output.layout``.
+
+        ``output.format`` used to select the layout (``gridded``, ``tabular``,
+        ``trajectories``) and now selects the Zarr format (``zarr2``, ``zarr3``).
+        Recipes written before the change, including those stored in existing
+        datasets and reloaded by the later build steps, are migrated here,
+        mirroring :func:`anemoi.datasets.commands.recipe.migrate.migrate_output_format`.
+        """
+        if not isinstance(data, dict):
+            return data
+        output = data.get("output")
+        if isinstance(output, dict) and output.get("format") in ("gridded", "tabular", "trajectories"):
+            # Copy rather than mutate the caller's dicts in place.
+            output = dict(output)
+            layout = output.pop("format")
+            if output.setdefault("layout", layout) != layout:
+                raise ValueError(
+                    f"'output.format: {layout}' conflicts with 'output.layout: {output['layout']}'."
+                    " 'output.format' now selects the Zarr format, use only 'output.layout' for the layout."
+                )
+            data = {**data, "output": output}
+            LOG.warning("'output.format: %s' is deprecated; use 'output.layout: %s'.", layout, layout)
         return data
 
     @model_validator(mode="after")
@@ -80,7 +96,7 @@ class Recipe(BaseModel):
                     "(use 'base_dates:' instead of 'dates:')"
                 )
             if self.dates is not None:
-                raise ValueError("'dates' is not accepted for the 'trajectories' layout; " "use 'base_dates:' instead")
+                raise ValueError("'dates' is not accepted for the 'trajectories' layout; use 'base_dates:' instead")
         else:
             if self.base_dates is not None:
                 raise ValueError("'base_dates' is only accepted for the 'trajectories' layout")
@@ -170,7 +186,7 @@ class Recipe(BaseModel):
             return "start_end"
 
         def _output_variant(config: dict) -> str:
-            return config.get("layout", config.get("format", "gridded"))
+            return config.get("layout", "gridded")
 
         def _only_non_defaults(d, default_d, path: tuple[str, ...] = ()):
 
@@ -276,9 +292,9 @@ def loader_recipe_from_zarr(path: str) -> dict:
     dict
         The dataset recipe.
     """
-    import zarr
+    from anemoi.datasets.compat import zarr_open
 
-    z = zarr.open(path, mode="r")
+    z = zarr_open(path, "r")
 
     for name in ("_recipe", "recipe"):
         if name not in z.attrs:

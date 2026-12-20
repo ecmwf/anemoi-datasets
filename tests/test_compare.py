@@ -11,16 +11,16 @@ import os
 
 import numpy as np
 import pytest
-import zarr
 
 from anemoi.datasets.commands import compare as compare_module
 from anemoi.datasets.commands.compare import compare_anemoi_datasets
+from anemoi.datasets.compat import zarr_open
 
 
 def _make_store(path: str, data: np.ndarray, chunks: tuple) -> None:
     """Create a minimal zarr store with a single "data" array."""
-    group = zarr.open_group(path, mode="w")
-    group.create_dataset("data", data=data, chunks=chunks, dtype=data.dtype)
+    group = zarr_open(path, "w")
+    group.create_array("data", data=data, chunks=chunks)
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def test_compare_identical_datasets(datasets) -> None:
 def test_compare_detects_different_values(datasets) -> None:
     reference, actual, data = datasets
 
-    group = zarr.open_group(actual, mode="a")
+    group = zarr_open(actual, "r+")
     group["data"][10, 2, 3] = data[10, 2, 3] + 1000.0
 
     errors = compare_anemoi_datasets(reference, actual, data=True)
@@ -69,8 +69,55 @@ def test_compare_with_small_buffer_subdivides_non_leading_dimensions(datasets, m
     errors = compare_anemoi_datasets(reference, actual, data=True)
     assert not errors
 
-    group = zarr.open_group(actual, mode="a")
+    group = zarr_open(actual, "r+")
     group["data"][5, 1, 2] += 1.0
 
     errors = compare_anemoi_datasets(reference, actual, data=True)
     assert errors
+
+
+@pytest.fixture
+def datasets_with_coordinates(tmp_path):
+    # Gaussian-like latitudes, as computed on one platform
+    latitudes = np.linspace(88.57216851, -88.57216851, 20)
+    longitudes = np.linspace(0.0, 360.0, 20, endpoint=False)
+    data = np.zeros((2, 1, 1, 20), dtype=np.float32)
+
+    reference = os.path.join(tmp_path, "reference.zarr")
+    actual = os.path.join(tmp_path, "actual.zarr")
+    for path in (reference, actual):
+        group = zarr_open(path, "w")
+        group.create_array("data", data=data, chunks=data.shape)
+        group.create_array("latitudes", data=latitudes)
+        group.create_array("longitudes", data=longitudes)
+
+    return reference, actual, latitudes
+
+
+def test_compare_coordinates_allow_platform_rounding(datasets_with_coordinates) -> None:
+    """Coordinates one ULP apart compare equal."""
+    reference, actual, latitudes = datasets_with_coordinates
+
+    group = zarr_open(actual, "r+")
+    group["latitudes"][:] = np.nextafter(latitudes, 0.0)
+    assert not np.array_equal(group["latitudes"][:], latitudes)
+
+    errors = compare_anemoi_datasets(reference, actual, data=True)
+
+    assert not errors
+
+
+@pytest.mark.parametrize("key", ["latitudes", "longitudes"])
+def test_compare_coordinates_detects_real_differences(datasets_with_coordinates, key) -> None:
+    """A coordinate shift well above rounding level is still reported."""
+    reference, actual, _ = datasets_with_coordinates
+
+    group = zarr_open(actual, "r+")
+    values = group[key][:]
+    values[3] += 1e-6
+    group[key][:] = values
+
+    errors = compare_anemoi_datasets(reference, actual, data=True)
+
+    assert errors
+    assert any(f"zarr.{key}" in repr(e) for e in errors._errors)

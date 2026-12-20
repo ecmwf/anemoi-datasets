@@ -20,13 +20,9 @@ from anemoi.utils.dates import frequency_to_timedelta
 from numpy.typing import NDArray
 
 from anemoi.datasets import MissingDateError
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import FullIndex
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.dataset import TupleIndex
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import Source
-from anemoi.datasets.usage.debug import debug_indexing
+from anemoi.datasets.compat import read_into
+from anemoi.datasets.usage.dataset import Dataset, FullIndex, Shape, TupleIndex
+from anemoi.datasets.usage.debug import Node, Source, debug_indexing
 from anemoi.datasets.usage.gridded.indexing import expand_list_indexing
 from anemoi.datasets.usage.options import Options
 
@@ -56,6 +52,12 @@ class GriddedZarr(ZarrStore):
     def __getitem__(self, n: FullIndex) -> NDArray[Any]:
         """Retrieve an item from the dataset."""
         return self.data[n]
+
+    def _read_into(self, index: TupleIndex, out: NDArray[Any]) -> None:
+        """Decode a selection of slices straight into ``out``, without an intermediate array."""
+        # The plain read raises for missing dates
+        if self.missing or not read_into(self.data, index, out):
+            super()._read_into(index, out)
 
     def _unwind(self, index: int | slice | list | tuple, rest: list, shape: tuple, axis: int, axes: list) -> iter:
         """Unwind the index for multi-dimensional indexing."""
@@ -134,8 +136,7 @@ class GriddedZarr(ZarrStore):
             delta = self.frequency
         if isinstance(delta, int):
             delta = f"{delta}h"
-        from anemoi.utils.dates import frequency_to_string
-        from anemoi.utils.dates import frequency_to_timedelta
+        from anemoi.utils.dates import frequency_to_string, frequency_to_timedelta
 
         delta = frequency_to_timedelta(delta)
         delta = frequency_to_string(delta)
@@ -242,31 +243,6 @@ class GriddedZarr(ZarrStore):
     def collect_input_sources(self, collected: set) -> None:
         """Collect input sources."""
         pass
-
-    @cached_property
-    def origins(self):
-        origins = self.store.attrs.get("origins")
-
-        if origins is None:
-            import rich
-
-            rich.print(dict(self.store.attrs))
-            raise ValueError(f"No 'origins' in {self.dataset_name}")
-
-        # version = origins["version"]
-        origins = origins["origins"]
-
-        result = {}
-
-        for origin in origins:
-            for v in origin["variables"]:
-                result[v] = origin["origin"]
-
-        return result
-
-    def project(self, projection):
-        slices = tuple(slice(0, i, 1) for i in self.shape)
-        return projection.from_store(slices, self).apply(projection)
 
     @property
     def dataset_name(self) -> str:

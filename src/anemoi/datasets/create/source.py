@@ -14,10 +14,7 @@ import earthkit.data as ekd
 from anemoi.datasets.create.types import DateList
 
 if TYPE_CHECKING:
-    from anemoi.datasets.create.arguments import ForecastDates
-    from anemoi.datasets.create.arguments import ForecastIntervals
-    from anemoi.datasets.create.arguments import Intervals
-    from anemoi.datasets.create.arguments import ValidDates
+    from anemoi.datasets.create.arguments import ForecastDates, ForecastIntervals, Intervals, ValidDates
 
 
 class Source:
@@ -55,10 +52,7 @@ class Source:
         ekd.FieldList
             The output data.
         """
-        from anemoi.datasets.create.arguments import ForecastDates
-        from anemoi.datasets.create.arguments import ForecastIntervals
-        from anemoi.datasets.create.arguments import Intervals
-        from anemoi.datasets.create.arguments import ValidDates
+        from anemoi.datasets.create.arguments import ForecastDates, ForecastIntervals, Intervals, ValidDates
         from anemoi.datasets.dates.groups import GroupOfDates
 
         if isinstance(argument, list):
@@ -77,7 +71,7 @@ class Source:
         if isinstance(argument, ValidDates):
             return self.execute_valid_dates(argument)
         raise TypeError(
-            f"{type(self).__name__}.execute() received unsupported argument type " f"'{type(argument).__name__}'."
+            f"{type(self).__name__}.execute() received unsupported argument type '{type(argument).__name__}'."
         )
 
     def execute_valid_dates(self, argument: "ValidDates") -> ekd.FieldList:
@@ -114,7 +108,7 @@ class Source:
             The output data.
         """
         raise NotImplementedError(
-            f"'{type(self).__name__}' does not support the trajectory layout " f"(received {type(argument).__name__})."
+            f"'{type(self).__name__}' does not support the trajectory layout (received {type(argument).__name__})."
         )
 
     def execute_intervals(self, argument: "Intervals") -> ekd.FieldList:

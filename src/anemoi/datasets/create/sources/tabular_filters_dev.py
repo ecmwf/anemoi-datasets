@@ -14,10 +14,12 @@ import sys
 import earthkit.data as ekd
 import numpy as np
 import pandas as pd
-from anemoi.transform.fields import new_field_from_latitudes_longitudes
-from anemoi.transform.fields import new_field_from_numpy
-from anemoi.transform.fields import new_field_with_valid_datetime
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.fields import (
+    new_field_from_latitudes_longitudes,
+    new_field_from_numpy,
+    new_field_with_valid_datetime,
+    new_fieldlist_from_list,
+)
 from anemoi.transform.filter import Filter
 from anemoi.transform.filters import filter_registry
 from earthkit.data.utils.dates import to_datetime
@@ -85,7 +87,6 @@ def expect_gridded(func):
 
 @filter_registry.register("crop")
 class Crop(Filter):
-
     def __init__(
         self,
         north: float,
@@ -135,7 +136,7 @@ class Crop(Filter):
 
         for field in fields:
             if mask is None:  # Assume all fields have the same grid
-                latitudes, longitudes = field.grid_points()
+                latitudes, longitudes = field.geography.latlons()
 
                 mask = cropping_mask(
                     latitudes,
@@ -163,7 +164,6 @@ class Crop(Filter):
 
 @filter_registry.register("tabularise", aliases=["to_tabular", "tabularize"])
 class Tabularise(Filter):
-
     def __init__(
         self,
         param: list[str] = None,
@@ -175,7 +175,6 @@ class Tabularise(Filter):
         frames = {}
         assert len(fields)
         for field in fields:
-
             param = field.metadata("param")
             if self.param is not None and param not in self.param:
                 continue
@@ -229,7 +228,6 @@ class Tabularise(Filter):
 
 @filter_registry.register("griddify", aliases=["to_gridded"])
 class Griddify(Filter):
-
     def __init__(
         self,
         template: str,
@@ -238,12 +236,12 @@ class Griddify(Filter):
         from anemoi.utils.grids import latlon_to_xyz
         from scipy.spatial import KDTree
 
-        self.template = ekd.from_source("file", template)[0]
-        atitudes, longitudes = self.template.grid_points()
+        self.template = ekd.from_source("file", template).to_fieldlist()[0]
+        latitudes, longitudes = self.template.geography.latlons()
 
-        xyz = latlon_to_xyz(atitudes, longitudes)
+        xyz = latlon_to_xyz(latitudes, longitudes)
         self.tree = KDTree(np.array(xyz).transpose())
-        self.length = len(atitudes)
+        self.length = len(latitudes)
 
         self.max_distance = max_distance_km / 6371.0  # Convert from km to radians
 

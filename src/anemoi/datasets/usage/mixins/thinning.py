@@ -8,8 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 import logging
-from abc import ABC
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 from functools import cached_property
 from typing import Any
 
@@ -21,7 +20,6 @@ LOG = logging.getLogger(__name__)
 
 
 class _Thinner(ABC):
-
     @abstractmethod
     def mask(self, latitudes: np.ndarray, longitudes: np.ndarray) -> np.ndarray: ...
 
@@ -114,7 +112,6 @@ class _RandomThinning(_Thinner):
 
 
 class ThinningMixin:
-
     @cached_property
     def thinner(self) -> _Thinner:
         THINNERS = {

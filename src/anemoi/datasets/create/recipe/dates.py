@@ -13,21 +13,10 @@ import datetime
 import logging
 from collections.abc import Iterator
 from functools import cached_property
-from typing import Annotated
-from typing import Any
-from typing import Union
+from typing import Annotated, Any, Union
 
-from anemoi.utils.dates import as_datetime
-from anemoi.utils.dates import frequency_to_string
-from anemoi.utils.dates import frequency_to_timedelta
-from pydantic import BaseModel
-from pydantic import BeforeValidator
-from pydantic import ConfigDict
-from pydantic import Discriminator
-from pydantic import Field
-from pydantic import PlainSerializer
-from pydantic import Tag
-from pydantic import model_validator
+from anemoi.utils.dates import as_datetime, frequency_to_string, frequency_to_timedelta
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Discriminator, Field, PlainSerializer, Tag, model_validator
 
 LOG = logging.getLogger(__name__)
 
@@ -54,8 +43,10 @@ NaiveDatetime = Annotated[datetime.datetime, BeforeValidator(as_datetime)]
 def _extend(x: str | list[Any] | tuple[Any, ...]) -> Iterator[datetime.datetime]:
     """Extend a date range or list of dates into individual datetime objects.
 
-    Args:
-        x (Union[str, List[Any], Tuple[Any, ...]]): A date range string or list/tuple of dates.
+    Parameters
+    ----------
+    x : str | list[Any] | tuple[Any, ...]
+        A date range string or list/tuple of dates.
 
     Returns
     -------
@@ -83,7 +74,6 @@ def _extend(x: str | list[Any] | tuple[Any, ...]) -> Iterator[datetime.datetime]
 
 
 class DatesProvider(BaseModel):
-
     def __iter__(self) -> Iterator[datetime.datetime]:
         """Iterate over the dates.
 
@@ -97,8 +87,10 @@ class DatesProvider(BaseModel):
     def __getitem__(self, i: int) -> datetime.datetime:
         """Get a date by index.
 
-        Args:
-            i (int): Index of the date.
+        Parameters
+        ----------
+        i : int
+            Index of the date.
 
         Returns
         -------
@@ -122,7 +114,6 @@ class DatesProvider(BaseModel):
 
 
 class StartEndDates(DatesProvider):
-
     class MissingRange(BaseModel):
         start: NaiveDatetime
         end: NaiveDatetime

@@ -15,10 +15,8 @@ from typing import Any
 
 from numpy.typing import NDArray
 
-from anemoi.datasets.usage.dataset import Dataset
-from anemoi.datasets.usage.dataset import Shape
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import Source
+from anemoi.datasets.usage.dataset import Dataset, Shape
+from anemoi.datasets.usage.debug import Node, Source
 from anemoi.datasets.usage.forwards import Forwards
 
 LOG = logging.getLogger(__name__)
@@ -172,12 +170,30 @@ class SelectBase(Forwards):
         return dict(reason=self.reason)
 
     def forward_subclass_origin(self, index):
-        assert (
-            isinstance(index, tuple) and len(index) == 4 and all(a > b >= 0 for a, b in zip(self.shape, index))
-        ), tuple
+        assert isinstance(index, tuple) and len(index) == 4 and all(a > b >= 0 for a, b in zip(self.shape, index)), (
+            tuple
+        )
 
         return self.dataset.origin((index[0], self.indices[index[1]], index[2], index[3]))
 
-    def project(self, projection):
+    def project(self, projection) -> Any:
+        """Map the projection through this variable selection.
+
+        The selection keeps ``self.indices`` along the variable axis
+        (axis 1) of the forward dataset; ``from_indices`` composes that
+        mapping with the projection's own variable selection before
+        recursing, so only the origins of the selected variables are
+        reported.
+
+        Parameters
+        ----------
+        projection : ProjectionBase
+            The projection, in the selection's coordinates.
+
+        Returns
+        -------
+        ProjectionBase
+            The resolved projection(s).
+        """
         projection = projection.from_indices(axis=1, indices=self.indices)
         return self.dataset.project(projection)

@@ -13,8 +13,7 @@ import json
 import logging
 import pprint
 import warnings
-from abc import ABC
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 from functools import cached_property
 
 try:
@@ -22,20 +21,14 @@ try:
 except ImportError:
     # Python 3.9
     EllipsisType = type(Ellipsis)
-from collections.abc import Sequence
-from collections.abc import Sized
-from typing import TYPE_CHECKING
-from typing import Any
-from typing import Union
+from collections.abc import Sequence, Sized
+from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
-from anemoi.utils.dates import frequency_to_seconds
-from anemoi.utils.dates import frequency_to_string
-from anemoi.utils.dates import frequency_to_timedelta
+from anemoi.utils.dates import frequency_to_seconds, frequency_to_string, frequency_to_timedelta
 from numpy.typing import NDArray
 
-from anemoi.datasets.usage.debug import Node
-from anemoi.datasets.usage.debug import Source
+from anemoi.datasets.usage.debug import Node, Source
 
 if TYPE_CHECKING:
     import matplotlib
@@ -237,7 +230,6 @@ class Dataset(ABC, Sized):
             return Rescale(self, rescale)._subset(**kwargs).mutate()
 
         if "statistics" in kwargs or "statistics_tendencies" in kwargs:
-
             Statistics = self.usage_factory_load("Statistics")
 
             statistics = kwargs.pop("statistics", None)
@@ -435,8 +427,7 @@ class Dataset(ABC, Sized):
         list of int
             The list of indices.
         """
-        from anemoi.datasets.usage.misc import as_first_date
-        from anemoi.datasets.usage.misc import as_last_date
+        from anemoi.datasets.usage.misc import as_first_date, as_last_date
 
         # TODO: optimize
 
@@ -504,7 +495,7 @@ class Dataset(ABC, Sized):
             indices = [i for i in indices if (td[i] - base) % freq == datetime.timedelta(0)]
 
         if not indices:
-            raise ValueError(f"No steps found in range [{lo}, {hi}] with frequency {freq}. " f"Available steps: {td}")
+            raise ValueError(f"No steps found in range [{lo}, {hi}] with frequency {freq}. Available steps: {td}")
         return indices
 
     def _base_dates_to_indices(
@@ -513,8 +504,7 @@ class Dataset(ABC, Sized):
         base_end: None | str | datetime.datetime,
     ) -> list[int]:
         """Convert base_start/base_end to base-date indices (direct, no envelope logic)."""
-        from anemoi.datasets.usage.misc import as_first_date
-        from anemoi.datasets.usage.misc import as_last_date
+        from anemoi.datasets.usage.misc import as_first_date, as_last_date
 
         base_dates = self.base_dates
 
@@ -672,7 +662,6 @@ class Dataset(ABC, Sized):
 
         result = {}
         for k, v in self.variables_metadata.items():
-
             # TODO: Once all datasets are updated, we can remove this
             v = v.copy()
             if k in constants:
@@ -895,13 +884,20 @@ class Dataset(ABC, Sized):
     def empty_item(self) -> NDArray[Any]:
         return np.zeros((*self.shape[1:-1], 0), dtype=self.dtype)
 
+    def _read_into(self, index: TupleIndex, out: NDArray[Any]) -> None:
+        """Write ``self[index]`` into ``out``. Subclasses can override it to skip the intermediate array."""
+        data = self[index]
+        if data.shape != out.shape:
+            raise ValueError(f"{self}: shape of {index} is {data.shape}, expected {out.shape}")
+        out[...] = data
+
     def _check(self) -> None:
         """Check for overridden private methods in the dataset."""
         common = Dataset.__dict__.keys() & self.__class__.__dict__.keys()
         overriden = [m for m in common if Dataset.__dict__[m] is not self.__class__.__dict__[m]]
 
         # Methods intentionally exposed as subclass hooks.
-        allowed_overrides = {"_abc_impl", "_dates_to_indices", "_frequency_to_indices"}
+        allowed_overrides = {"_abc_impl", "_dates_to_indices", "_frequency_to_indices", "_read_into"}
 
         for n in overriden:
             if n.startswith("_") and not n.startswith("__") and n not in allowed_overrides:
@@ -1166,19 +1162,88 @@ class Dataset(ABC, Sized):
         """Return the metadata of the variables in the dataset."""
         pass
 
-    def origins(self) -> Any:
-        for p in self.components().ensure_list():
-            print(p.origins())
+    def origins(self) -> dict:
+        """Return the origin of each variable, including usage-time operations.
+
+        Returns
+        -------
+        dict
+            ``{variable: [origin, ...]}`` — the origin recorded when the
+            dataset was created, extended with the usage-time operations
+            of this view (see :meth:`components`).
+        """
+        return dict(self.components().compressed_origins())
+
+    def variables_origins(self) -> dict:
+        """Return a compressed, indexed representation of the variable origins.
+
+        Returns
+        -------
+        dict
+            ``{"datasets": [...], "origins": [...], "variables":
+            {variable: [origin_index, dataset_index]}, "version": "1"}``
+            (see ``ProjectionBase.variables_origins``).
+        """
+        return self.components().variables_origins()
 
     def components(self) -> Any:
-        Projection = self.usage_factory_load("Projection")
+        """Resolve this view onto the underlying zarr store(s).
+
+        Builds a full-shape :class:`Projection` (one ``slice(0, n, 1)``
+        per dimension of *this* view) and pushes it down the chain of
+        usage-time wrappers with :meth:`project`. Every wrapper
+        re-expresses the projection in its forward dataset's coordinates
+        and recurses, so the result is one ``ProjectionStore`` per store
+        region this view actually reads (a ``ProjectionList`` when there
+        are several — e.g. behind a ``join``), each carrying the
+        usage-time transformations traversed on the way down.
+
+        The ``Projection`` class is layout-specific and resolved through
+        :meth:`usage_factory_load`. Only the gridded layout provides one.
+
+        Returns
+        -------
+        ProjectionBase
+            The resolved projection(s) — see
+            ``anemoi.datasets.usage.gridded.projection``.
+
+        Raises
+        ------
+        NotImplementedError
+            If the dataset's layout does not support origin tracking
+            (e.g. tabular or trajectories datasets).
+        """
+        try:
+            Projection = self.usage_factory_load("Projection")
+        except ValueError:
+            raise NotImplementedError(
+                f"Origin tracking (origins(), variables_origins(), components()) is only supported for"
+                f" gridded datasets, not for `{self.__class__.__name__}`"
+            ) from None
 
         slices = tuple(slice(0, i, 1) for i in self.shape)
         return self.project(Projection(slices))
 
     # @abstractmethod
     def project(self, projection) -> Any:
-        """Return the project of the variable at the specified index."""
+        """Push a projection down to the underlying store(s).
+
+        Each dataset class re-expresses ``projection`` in the coordinates
+        of the dataset(s) it forwards to, and recurses; the zarr stores
+        terminate the descent (see :meth:`components` for the overall
+        flow). Subclasses that support origin tracking must override
+        this.
+
+        Parameters
+        ----------
+        projection : ProjectionBase
+            The projection, in this dataset's coordinates.
+
+        Returns
+        -------
+        ProjectionBase
+            The projection(s) resolved onto the underlying store(s).
+        """
         raise NotImplementedError(f"project() is not implemented for `{self.__class__.__name__}`")
 
     @abstractmethod

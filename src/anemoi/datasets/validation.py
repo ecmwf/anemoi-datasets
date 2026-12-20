@@ -9,8 +9,7 @@
 
 
 import logging
-from abc import ABC
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 
 from anemoi.datasets import open_dataset
 
@@ -18,7 +17,6 @@ LOG = logging.getLogger(__name__)
 
 
 class Validator(ABC):
-
     @abstractmethod
     def validate(self, path, ds, errors): ...
 

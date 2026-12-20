@@ -38,8 +38,7 @@ import fnmatch
 import logging
 from typing import Any
 
-from anemoi.datasets.create.arguments import ForecastDates
-from anemoi.datasets.create.arguments import ValidDates
+from anemoi.datasets.create.arguments import ForecastDates, ValidDates
 from anemoi.datasets.create.source import Source
 
 from . import source_registry
@@ -90,7 +89,7 @@ class FromTrajectoriesSource(Source):
 
         if len(source_config) != 1:
             raise ValueError(
-                f"from-trajectories: 'source' must be a single-key dict, " f"got keys: {list(source_config.keys())}"
+                f"from-trajectories: 'source' must be a single-key dict, got keys: {list(source_config.keys())}"
             )
 
         from anemoi.datasets.create.sources import create_source
