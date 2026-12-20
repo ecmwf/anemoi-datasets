@@ -142,8 +142,25 @@ expected that the bounding box of the first dataset is contained within
 the bounding box of the second dataset.
 
 The same ``cutout`` syntax also supports 5D trajectory datasets.
-With ``adjust="all"``, common base dates and variables are aligned,
-and forecast steps are reduced to their common regularly spaced subset.
+
+.. code-block:: python
+
+    ds = open_dataset(
+        cutout=["regional-trajectories.zarr", "global-trajectories.zarr"],
+        adjust="all",
+    )
+
+With ``adjust="all"``, variables, base dates and forecast steps are
+aligned. For example, hourly and three-hourly forecast steps are reduced
+to their common three-hourly steps, provided their temporal grids overlap.
+
+Temporal adjustment requires at least two regularly spaced common base
+dates. When forecast steps differ, their common subset must also contain
+at least two regularly spaced steps. No interpolation is performed.
+
+For trajectories, ``adjust="start"`` and ``adjust="end"`` align the
+corresponding bounds of the base-date axis, while ``adjust="frequency"``
+aligns both temporal grids.
 
 The image below shows the global dataset:
 

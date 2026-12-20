@@ -188,6 +188,8 @@ class Concat(Combined):
 class GridsBase(GivenAxis):
     """A base class for handling grids in datasets."""
 
+    _grid_ndim = 4
+
     def __init__(self, datasets: list[Any], axis: int, options: Options) -> None:
         """Initializes a GridsBase object.
 
@@ -200,48 +202,8 @@ class GridsBase(GivenAxis):
         options : Options
             Options for the combined dataset.
         """
+        assert all(len(d.shape) == self._grid_ndim for d in datasets), "Grids must be 1D for now"
         super().__init__(datasets, axis, options)
-
-        # Supports 4D gridded and 5D trajectory datasets.
-        assert len(datasets[0].shape) in (4, 5), "Grids must be 1D for now"
-
-    def check_same_frequency(
-        self,
-        d1: Dataset,
-        d2: Dataset,
-    ) -> None:
-        if len(d1.shape) == 5 and len(d2.shape) == 5:
-            if d1.base_frequency != d2.base_frequency:
-                raise ValueError(
-                    f"{self.__class__.__name__}: "
-                    f"Incompatible base frequencies: "
-                    f"{d1.base_frequency} and {d2.base_frequency}"
-                )
-
-            if d1.step_frequency != d2.step_frequency:
-                raise ValueError(
-                    f"{self.__class__.__name__}: "
-                    f"Incompatible step frequencies: "
-                    f"{d1.step_frequency} and {d2.step_frequency}"
-                )
-            return
-
-        super().check_same_frequency(d1, d2)
-
-    def check_same_dates(
-        self,
-        d1: Dataset,
-        d2: Dataset,
-    ) -> None:
-        if len(d1.shape) == 5 and len(d2.shape) == 5:
-            if not np.array_equal(d1.base_dates, d2.base_dates):
-                raise ValueError(f"{self.__class__.__name__}: " "Incompatible base dates")
-
-            if not np.array_equal(d1.steps, d2.steps):
-                raise ValueError(f"{self.__class__.__name__}: " "Incompatible forecast steps")
-            return
-
-        super().check_same_dates(d1, d2)
 
     def check_same_grid(self, d1: Dataset, d2: Dataset) -> None:
         """Check if the grids of two datasets are the same.
@@ -284,6 +246,7 @@ class GridsBase(GivenAxis):
         """
         return super().metadata_specific(
             multi_grids=True,
+            **kwargs,
         )
 
     def collect_input_sources(self, collected: list[Any]) -> None:
@@ -866,10 +829,26 @@ def cutout_factory(args: tuple[Any, ...], kwargs: dict[str, Any], options: Optio
     assert len(args) == 0
     assert isinstance(cutout, (list, tuple)), "cutout must be a list or tuple"
 
-    datasets = [_open(e, options) for e in cutout]
-    datasets, kwargs = _auto_adjust(datasets, kwargs)
+    from anemoi.datasets.usage.trajectories.join import is_trajectory
 
-    return Cutout(
+    datasets = [_open(e, options) for e in cutout]
+
+    trajectories = [is_trajectory(d) for d in datasets]
+
+    if any(trajectories):
+        if not all(trajectories):
+            raise ValueError("Cannot combine gridded and trajectory datasets with cutout")
+
+        from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
+        from anemoi.datasets.usage.trajectories.cutout import TrajectoryCutout
+
+        cutout_class = TrajectoryCutout
+        datasets, kwargs = _trajectory_auto_adjust(datasets, kwargs, require_common_dates=True)
+    else:
+        cutout_class = Cutout
+        datasets, kwargs = _auto_adjust(datasets, kwargs)
+
+    return cutout_class(
         datasets,
         options=options,
         axis=axis,

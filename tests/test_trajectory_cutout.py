@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from anemoi.datasets.usage.gridded.grids import Cutout
+from anemoi.datasets.usage.trajectories.cutout import TrajectoryCutout
 
 
 class ArrayDataset:
@@ -43,7 +43,7 @@ def make_trajectory_cutout():
     lam2 = dataset(5, 2000)
     globe = dataset(8, 3000)
 
-    obj = object.__new__(Cutout)
+    obj = object.__new__(TrajectoryCutout)
     obj.axis = 4
     obj.lams = [lam1, lam2]
     obj.globe = globe
@@ -149,7 +149,7 @@ def test_trajectory_cutout_rejects_different_frequencies():
 
 
 def test_trajectory_cutout_real_constructor(monkeypatch):
-    """Build a real Cutout with compatible synthetic 5D datasets."""
+    """Build a real TrajectoryCutout with compatible synthetic 5D datasets."""
     from unittest.mock import MagicMock
 
     from anemoi.transform import spatial
@@ -213,7 +213,7 @@ def test_trajectory_cutout_real_constructor(monkeypatch):
     monkeypatch.setattr(spatial, "cutout_mask", fake_cutout_mask)
 
     # This exercises the real constructor and compatibility checks.
-    combined = Cutout(
+    combined = TrajectoryCutout(
         [lam, globe],
         options={},
         neighbours=1,
@@ -243,7 +243,11 @@ class StepDataset:
             ["2025-01-01", "2025-01-02"],
             dtype="datetime64[h]",
         )
+        from datetime import timedelta
+
         self.variables = ["t"]
+        self.base_frequency = timedelta(hours=24)
+        self.missing = set()
         self.shape = (2, 1, 1, len(hours), 4)
         self.data = np.arange(np.prod(self.shape)).reshape(self.shape)
 
@@ -263,9 +267,23 @@ class StepDataset:
         seconds = int(diffs[0] / np.timedelta64(1, "s"))
         return timedelta(seconds=seconds)
 
+    def __len__(self):
+        return len(self.base_dates)
+
     def _subset(self, **kwargs):
-        assert not kwargs
-        return self
+        if not kwargs:
+            return self
+
+        from anemoi.datasets.usage.trajectories.subset import Subset
+
+        assert set(kwargs) <= {"base_start", "base_end"}
+
+        start = np.datetime64(kwargs.get("base_start", self.base_dates[0]))
+        end = np.datetime64(kwargs.get("base_end", self.base_dates[-1]))
+
+        indices = np.flatnonzero((self.base_dates >= start) & (self.base_dates <= end)).tolist()
+
+        return Subset(self, indices, kwargs).mutate()
 
     def __getitem__(self, index):
         return self.data[index]
@@ -275,7 +293,7 @@ class StepDataset:
 def test_trajectory_cutout_adjusts_common_steps(reverse):
     from datetime import timedelta
 
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     hourly = StepDataset([6, 7, 8, 9, 10, 11, 12])
     three_hourly = StepDataset([6, 9, 12])
@@ -284,7 +302,7 @@ def test_trajectory_cutout_adjusts_common_steps(reverse):
     if reverse:
         sources.reverse()
 
-    adjusted, _ = _auto_adjust(sources, {"adjust": "all"})
+    adjusted, _ = _trajectory_auto_adjust(sources, {"adjust": "all"}, require_common_dates=True)
 
     expected_steps = np.array([6, 9, 12], dtype="timedelta64[h]")
 
@@ -301,12 +319,12 @@ def test_trajectory_cutout_adjusts_common_steps(reverse):
 
 
 def test_trajectory_cutout_adjust_keeps_matching_steps():
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     d1 = StepDataset([6, 9, 12])
     d2 = StepDataset([6, 9, 12])
 
-    adjusted, _ = _auto_adjust([d1, d2], {"adjust": "all"})
+    adjusted, _ = _trajectory_auto_adjust([d1, d2], {"adjust": "all"}, require_common_dates=True)
 
     assert adjusted[0] is d1
     assert adjusted[1] is d2
@@ -320,22 +338,22 @@ def test_trajectory_cutout_adjust_keeps_matching_steps():
     ],
 )
 def test_trajectory_cutout_adjust_rejects_incompatible_steps(other_steps):
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     d1 = StepDataset([6, 7, 8, 9, 10, 11, 12])
     d2 = StepDataset(other_steps)
 
     with pytest.raises(ValueError, match="No regularly spaced common trajectory steps"):
-        _auto_adjust([d1, d2], {"adjust": "all"})
+        _trajectory_auto_adjust([d1, d2], {"adjust": "all"}, require_common_dates=True)
 
 
 def test_trajectory_cutout_adjust_select_does_not_change_steps():
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     d1 = StepDataset([6, 7, 8, 9, 10, 11, 12])
     d2 = StepDataset([6, 9, 12])
 
-    adjusted, _ = _auto_adjust([d1, d2], {"adjust": "select"})
+    adjusted, _ = _trajectory_auto_adjust([d1, d2], {"adjust": "select"}, require_common_dates=True)
 
     assert adjusted[0] is d1
     assert adjusted[1] is d2
@@ -384,13 +402,13 @@ def test_trajectory_cutout_stepsubset_irregular_tendencies():
 def test_trajectory_cutout_adjust_two_and_five_hourly():
     from datetime import timedelta
 
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     two_hourly = StepDataset(list(range(0, 31, 2)))
     five_hourly = StepDataset(list(range(0, 31, 5)))
 
     sources = [two_hourly, five_hourly]
-    adjusted, _ = _auto_adjust(sources, {"adjust": "all"})
+    adjusted, _ = _trajectory_auto_adjust(sources, {"adjust": "all"}, require_common_dates=True)
 
     expected = np.array([0, 10, 20, 30], dtype="timedelta64[h]")
 
@@ -406,6 +424,7 @@ def test_trajectory_cutout_adjust_two_and_five_hourly():
         )
 
 
+@pytest.mark.parametrize("explicit_delta", [False, True])
 @pytest.mark.parametrize(
     "first_has_stats,second_has_stats",
     [
@@ -415,18 +434,18 @@ def test_trajectory_cutout_adjust_two_and_five_hourly():
         (False, False),
     ],
 )
-def test_trajectory_cutout_tendencies_follow_first_dataset(first_has_stats, second_has_stats):
+def test_trajectory_cutout_tendencies_follow_first_dataset(first_has_stats, second_has_stats, explicit_delta):
     from datetime import timedelta
     from unittest.mock import MagicMock
 
     from anemoi.datasets.usage.forwards import Combined
-    from anemoi.datasets.usage.gridded.grids import Cutout
 
     first = MagicMock()
     second = MagicMock()
     first.mutate.return_value = first
 
     delta = timedelta(hours=10)
+    first.step_frequency = delta
     first_stats = {"stdev": np.array([2.0])}
     second_stats = {"stdev": np.array([3.0])}
 
@@ -441,15 +460,15 @@ def test_trajectory_cutout_tendencies_follow_first_dataset(first_has_stats, seco
         second.statistics_tendencies.side_effect = KeyError("10h")
 
     # Initialise the existing Combined machinery without spatial masks.
-    cutout = Cutout.__new__(Cutout)
+    cutout = TrajectoryCutout.__new__(TrajectoryCutout)
     cutout.check_compatibility = MagicMock()
     Combined.__init__(cutout, [first, second], MagicMock())
 
     if first_has_stats:
-        assert cutout.statistics_tendencies(delta) is first_stats
+        assert cutout.statistics_tendencies(delta if explicit_delta else None) is first_stats
     else:
         with pytest.raises(KeyError):
-            cutout.statistics_tendencies(delta)
+            cutout.statistics_tendencies(delta if explicit_delta else None)
 
     first.statistics_tendencies.assert_called_once_with(delta)
     second.statistics_tendencies.assert_not_called()
@@ -459,7 +478,7 @@ def test_trajectory_cutout_tendencies_follow_first_dataset(first_has_stats, seco
 def test_trajectory_cutout_adjust_offset_base_dates_and_steps(reverse):
     from datetime import timedelta
 
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     origin = np.datetime64("2025-01-01T00:00", "h")
 
@@ -480,7 +499,7 @@ def test_trajectory_cutout_adjust_offset_base_dates_and_steps(reverse):
     if reverse:
         sources.reverse()
 
-    adjusted, _ = _auto_adjust(sources, {"adjust": "all"})
+    adjusted, _ = _trajectory_auto_adjust(sources, {"adjust": "all"}, require_common_dates=True)
 
     expected_base_dates = origin + np.array([21, 56, 91, 126], dtype="timedelta64[h]")
     expected_steps = np.array([0, 6, 12, 18, 24, 30], dtype="timedelta64[h]")
@@ -507,7 +526,7 @@ def test_trajectory_cutout_adjust_offset_base_dates_and_steps(reverse):
 def test_trajectory_cutout_adjust_partial_time_overlap(reverse):
     from datetime import timedelta
 
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     origin = np.datetime64("2025-01-01T00:00", "h")
 
@@ -528,7 +547,7 @@ def test_trajectory_cutout_adjust_partial_time_overlap(reverse):
     if reverse:
         sources.reverse()
 
-    adjusted, _ = _auto_adjust(sources, {"adjust": "all"})
+    adjusted, _ = _trajectory_auto_adjust(sources, {"adjust": "all"}, require_common_dates=True)
 
     expected_dates = origin + np.array([21, 56, 91], dtype="timedelta64[h]")
     expected_steps = np.array([6, 12, 18, 24], dtype="timedelta64[h]")
@@ -557,7 +576,7 @@ def test_trajectory_cutout_adjust_partial_time_overlap(reverse):
 
 
 def test_trajectory_cutout_adjust_no_common_base_dates():
-    from anemoi.datasets.usage.misc import _auto_adjust
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
 
     origin = np.datetime64("2025-01-01T00:00", "h")
 
@@ -568,4 +587,151 @@ def test_trajectory_cutout_adjust_no_common_base_dates():
     global_ds.base_dates = origin + np.timedelta64(35, "h") + np.arange(4) * np.timedelta64(5, "h")
 
     with pytest.raises(ValueError, match="No common trajectory base dates"):
-        _auto_adjust([regional, global_ds], {"adjust": "all"})
+        _trajectory_auto_adjust([regional, global_ds], {"adjust": "all"}, require_common_dates=True)
+
+
+def test_grids_rejects_trajectories():
+    from anemoi.datasets.usage.gridded.grids import Grids
+
+    cutout, _ = make_trajectory_cutout()
+
+    with pytest.raises(AssertionError, match="Grids must be 1D for now"):
+        Grids(cutout.datasets, axis=3, options={})
+
+
+def make_base_date_dataset(hours):
+    from datetime import timedelta
+
+    dataset = StepDataset([0, 1, 2])
+    origin = np.datetime64("2025-01-01T00:00", "h")
+    dataset.base_dates = origin + np.asarray(hours, dtype="timedelta64[h]")
+    dataset.base_frequency = timedelta(hours=6)
+    dataset.shape = (len(hours), 1, 1, len(dataset.steps), 4)
+    dataset.data = np.arange(np.prod(dataset.shape)).reshape(dataset.shape)
+
+    return dataset
+
+
+@pytest.mark.parametrize("other_dates", [[24, 30], [0, 6, 18, 24]])
+def test_trajectory_cutout_rejects_insufficient_or_irregular_overlap(other_dates):
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
+
+    first = make_base_date_dataset([0, 6, 12, 18, 24])
+    second = make_base_date_dataset(other_dates)
+
+    with pytest.raises(ValueError, match="No regularly spaced common trajectory base dates"):
+        _trajectory_auto_adjust([first, second], {"adjust": "all"}, require_common_dates=True)
+
+
+@pytest.mark.parametrize(
+    "adjust, first_hours, second_hours",
+    [
+        ("start", [6, 12, 18, 24], [6, 12, 18, 24, 30]),
+        ("end", [0, 6, 12, 18, 24], [6, 12, 18, 24]),
+        ("frequency", [0, 6, 12, 18, 24], [6, 12, 18, 24, 30]),
+    ],
+)
+def test_trajectory_cutout_adjust_individual_temporal_options(adjust, first_hours, second_hours):
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
+
+    first = make_base_date_dataset([0, 6, 12, 18, 24])
+    second = make_base_date_dataset([6, 12, 18, 24, 30])
+
+    adjusted, _ = _trajectory_auto_adjust([first, second], {"adjust": adjust}, require_common_dates=True)
+
+    origin = np.datetime64("2025-01-01T00:00", "h")
+
+    for dataset, hours in zip(adjusted, [first_hours, second_hours]):
+        expected = origin + np.asarray(hours, dtype="timedelta64[h]")
+        np.testing.assert_array_equal(dataset.base_dates, expected)
+
+
+def test_trajectory_cutout_adjust_preserves_missing_dates():
+    from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
+
+    first = make_base_date_dataset([0, 6, 12, 18, 24])
+    second = make_base_date_dataset([6, 12, 18, 24])
+
+    first.missing = {2}
+
+    adjusted, _ = _trajectory_auto_adjust([first, second], {"adjust": "all"}, require_common_dates=True)
+
+    np.testing.assert_array_equal(adjusted[0].base_dates, adjusted[1].base_dates)
+    assert adjusted[0].missing == {1}
+
+
+def test_trajectory_cutout_open_dataset_adjust_all(monkeypatch):
+    from datetime import timedelta
+
+    from anemoi.transform import spatial
+    from test_trajectories import make_trajectories_zarr
+
+    from anemoi.datasets import open_dataset
+
+    regional = open_dataset(
+        make_trajectories_zarr(
+            n_dates=4,
+            n_steps=7,
+            n_vars=1,
+            n_cells=3,
+            step_hours=list(range(6, 13)),
+            frequency_h=6,
+            analytic=True,
+        )
+    )
+
+    globe = open_dataset(
+        make_trajectories_zarr(
+            n_dates=6,
+            n_steps=3,
+            n_vars=1,
+            n_cells=4,
+            step_hours=[6, 9, 12],
+            frequency_h=3,
+            analytic=True,
+        )
+    )
+
+    global_mask = np.array([True, False, True, True])
+
+    monkeypatch.setattr(
+        spatial,
+        "cutout_mask",
+        lambda *args, **kwargs: global_mask,
+    )
+
+    combined = open_dataset(
+        cutout=[regional, globe],
+        adjust="all",
+        neighbours=1,
+    )
+
+    assert isinstance(combined, TrajectoryCutout)
+    assert combined.shape == (3, 1, 1, 3, 6)
+    assert combined.base_frequency == timedelta(hours=6)
+    assert combined.step_frequency == timedelta(hours=3)
+
+    expected_dates = np.intersect1d(regional.base_dates, globe.base_dates)
+    expected_steps = np.intersect1d(regional.steps, globe.steps)
+
+    np.testing.assert_array_equal(combined.base_dates, expected_dates)
+    np.testing.assert_array_equal(combined.steps, expected_steps)
+
+    def select_common_axes(dataset):
+        dates = np.flatnonzero(np.isin(dataset.base_dates, expected_dates))
+        steps = np.flatnonzero(np.isin(dataset.steps, expected_steps))
+        return np.take(np.take(dataset[:], dates, axis=0), steps, axis=3)
+
+    expected = np.concatenate(
+        [
+            select_common_axes(regional),
+            select_common_axes(globe)[..., global_mask],
+        ],
+        axis=-1,
+    )
+
+    np.testing.assert_array_equal(combined[:], expected)
+
+    for metadata in (combined.metadata_specific(), combined.dataset_metadata()):
+        assert metadata["base_frequency"] == "6h"
+        assert metadata["step_frequency"] == "3h"
