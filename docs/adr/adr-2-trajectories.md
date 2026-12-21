@@ -176,6 +176,11 @@ Merging two trajectories datasets is supported only when their step configuratio
 
 Merging a trajectories dataset with a non-trajectories dataset is **out of scope** for now and should raise a clear, descriptive error if attempted. If this proves easy to add during the implementation, these feature may be implemented, but use cases for mixed merging could also be addressed in a future ADR when concrete needs arise.
 
+For `concat`, concatenation takes place along the base-date axis.
+The `adjust="frequency"` option supports different temporal grids by
+selecting a common regular base-date grid and common forecast steps
+without interpolation. The forecast-step dimension is preserved.
+
 ## 3. Building trajectories datasets
 
 ### 3.1 Step Configuration

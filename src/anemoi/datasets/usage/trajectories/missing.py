@@ -12,8 +12,11 @@
 import logging
 from typing import Any
 
+import numpy as np
+
 from anemoi.datasets import MissingDateError
 from anemoi.datasets.usage.dataset import Dataset
+from anemoi.datasets.usage.forwards import Forwards
 from anemoi.datasets.usage.gridded.missing import MissingDates
 from anemoi.datasets.usage.trajectories.metadata import trajectory_metadata
 
@@ -55,3 +58,102 @@ class MissingBaseDates(MissingDates):
         from the step frequency for trajectories.
         """
         return self.forward.statistics_tendencies(delta)
+
+
+class MissingTrajectoryDataset(Forwards):
+    """Virtual segment of missing trajectories on the base-date axis."""
+
+    def __init__(self, dataset, start, end):
+        super().__init__(dataset)
+
+        delta = np.timedelta64(dataset.base_frequency)
+
+        self._base_dates = np.arange(
+            start,
+            end + delta,
+            delta,
+        ).astype(dataset.base_dates.dtype)
+
+        self._missing = set(range(len(self._base_dates)))
+
+    def __len__(self):
+        return len(self._base_dates)
+
+    @property
+    def shape(self):
+        return (len(self),) + self.forward.shape[1:]
+
+    @property
+    def base_dates(self):
+        return self._base_dates
+
+    def base_date(self, index):
+        return self.base_dates[index]
+
+    @property
+    def base_start_date(self):
+        return self.base_dates[0]
+
+    @property
+    def base_end_date(self):
+        return self.base_dates[-1]
+
+    @property
+    def start_date(self):
+        return self.base_dates[0] + self.steps[0]
+
+    @property
+    def end_date(self):
+        return self.base_dates[-1] + self.steps[-1]
+
+    @property
+    def dates(self):
+        raise AttributeError("Trajectories datasets have two time axes. Use 'base_dates' and 'steps'.")
+
+    @property
+    def frequency(self):
+        return None
+
+    @property
+    def missing(self):
+        return self._missing
+
+    def __getitem__(self, index):
+        from anemoi.datasets import MissingDateError
+
+        raise MissingDateError(f"Missing trajectory base date: index={index}")
+
+    def tree(self):
+        from anemoi.datasets.usage.debug import Node
+
+        return Node(
+            self,
+            [self.forward.tree()],
+            start=str(self.base_start_date),
+            end=str(self.base_end_date),
+        )
+
+    def forwards_subclass_metadata_specific(self):
+        return {
+            "start": str(self.base_start_date),
+            "end": str(self.base_end_date),
+        }
+
+    def metadata_specific(self, **kwargs):
+        from anemoi.datasets.usage.trajectories.metadata import (
+            trajectory_metadata,
+        )
+
+        return super().metadata_specific(
+            **trajectory_metadata(self),
+            **kwargs,
+        )
+
+    def dataset_metadata(self):
+        from anemoi.datasets.usage.trajectories.metadata import (
+            trajectory_metadata,
+        )
+
+        md = super().dataset_metadata()
+        md.update(trajectory_metadata(self))
+        return md
