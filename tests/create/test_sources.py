@@ -1097,6 +1097,7 @@ def test_kerchunk(get_test_data: callable) -> None:
 def test_planetary_computer_conus404() -> None:
     """Test loading and validating the planetary_computer_conus404 dataset."""
     import pystac_client
+    import requests
 
     _skip_if_planetary_computer_unavailable("conus404")
 
@@ -1128,6 +1129,12 @@ def test_planetary_computer_conus404() -> None:
         created = create_dataset(recipe=recipe, output=None)
     except pystac_client.exceptions.APIError:
         pytest.skip("Planetary Computer data catalog is not available")
+    except requests.exceptions.HTTPError as e:
+        # Planetary Computer may refuse to sign the data's storage container,
+        # e.g. 403 "The GeoCatalog does not sign this container."
+        if e.response is None or e.response.status_code not in (403, 404):
+            raise
+        pytest.skip(f"Planetary Computer refuses access to the conus404 data: {e}")
     ds = open_dataset(created)
     assert ds.shape == (2, 1, 1, 1387505), ds.shape
 
