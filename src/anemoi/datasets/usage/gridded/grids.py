@@ -188,6 +188,8 @@ class Concat(Combined):
 class GridsBase(GivenAxis):
     """A base class for handling grids in datasets."""
 
+    _grid_ndim = 4
+
     def __init__(self, datasets: list[Any], axis: int, options: Options) -> None:
         """Initializes a GridsBase object.
 
@@ -200,9 +202,8 @@ class GridsBase(GivenAxis):
         options : Options
             Options for the combined dataset.
         """
+        assert all(len(d.shape) == self._grid_ndim for d in datasets), "Grids must be 1D for now"
         super().__init__(datasets, axis, options)
-        # Shape: (dates, variables, ensemble, 1d-values)
-        assert len(datasets[0].shape) == 4, "Grids must be 1D for now"
 
     def check_same_grid(self, d1: Dataset, d2: Dataset) -> None:
         """Check if the grids of two datasets are the same.
@@ -245,6 +246,7 @@ class GridsBase(GivenAxis):
         """
         return super().metadata_specific(
             multi_grids=True,
+            **kwargs,
         )
 
     def collect_input_sources(self, collected: list[Any]) -> None:
@@ -309,7 +311,7 @@ class Cutout(GridsBase):
         self,
         datasets: list[Any],
         options: Options,
-        axis: int = 3,
+        axis: int | None = None,
         cropping_distance: float = 2.0,
         neighbours: int = 5,
         min_distance_km: float | None = None,
@@ -327,7 +329,7 @@ class Cutout(GridsBase):
         options : Options
             Options for the combined dataset.
         axis : int
-            Concatenation axis, must be set to 3.
+            Spatial axis (3 for gridded, 4 for trajectories).
         cropping_distance : float
             Distance threshold in degrees for cropping cutouts.
         neighbours : int
@@ -345,9 +347,12 @@ class Cutout(GridsBase):
             location. ``True`` is reserved for a future default cache location and
             currently raises ``NotImplementedError``.
         """
+        if axis is None:
+            axis = len(datasets[0].shape) - 1
+
         super().__init__(datasets, axis, options)
         assert len(datasets) >= 2, "CutoutGrids requires at least two datasets"
-        assert axis == 3, "CutoutGrids requires axis=3"
+        assert axis == len(datasets[0].shape) - 1, "CutoutGrids requires the grid to be the last axis"
         assert cropping_distance >= 0, "cropping_distance must be a non-negative number"
         if min_distance_km is not None:
             assert min_distance_km >= 0, "min_distance_km must be a non-negative number"
@@ -589,7 +594,7 @@ class Cutout(GridsBase):
             Data array from the masked datasets based on the index.
         """
         if isinstance(index, (int, slice)):
-            index = (index, slice(None), slice(None), slice(None))
+            index = (index,) + (slice(None),) * (len(self.shape) - 1)
         return self._get_tuple(index)
 
     @cached_property
@@ -643,7 +648,7 @@ class Cutout(GridsBase):
             # read only the contiguous native-grid range spanning the selected points,
             # instead of loading the whole grid and slicing in memory
             window = slice(int(selected_source_indices[0]), int(selected_source_indices[-1]) + 1)
-            part = dataset[index[:3] + (window,)]
+            part = dataset[update_tuple(index, self.axis, window)[0]]
             if len(selected_source_indices) != window.stop - window.start:
                 # the mask has gaps (or the index has a step) inside the window: drop the extra points
                 part = part[..., selected_source_indices - window.start]
@@ -814,7 +819,7 @@ def cutout_factory(args: tuple[Any, ...], kwargs: dict[str, Any], options: Optio
         raise NotImplementedError("Cannot use both 'ensemble' and 'cutout'")
 
     cutout = kwargs.pop("cutout")
-    axis = kwargs.pop("axis", 3)
+    axis = kwargs.pop("axis", None)
     plot = kwargs.pop("plot", None)
     min_distance_km = kwargs.pop("min_distance_km", None)
     max_distance_km = kwargs.pop("max_distance_km", None)
@@ -824,10 +829,26 @@ def cutout_factory(args: tuple[Any, ...], kwargs: dict[str, Any], options: Optio
     assert len(args) == 0
     assert isinstance(cutout, (list, tuple)), "cutout must be a list or tuple"
 
-    datasets = [_open(e, options) for e in cutout]
-    datasets, kwargs = _auto_adjust(datasets, kwargs)
+    from anemoi.datasets.usage.trajectories.join import is_trajectory
 
-    return Cutout(
+    datasets = [_open(e, options) for e in cutout]
+
+    trajectories = [is_trajectory(d) for d in datasets]
+
+    if any(trajectories):
+        if not all(trajectories):
+            raise ValueError("Cannot combine gridded and trajectory datasets with cutout")
+
+        from anemoi.datasets.usage.trajectories.adjust import _trajectory_auto_adjust
+        from anemoi.datasets.usage.trajectories.cutout import TrajectoryCutout
+
+        cutout_class = TrajectoryCutout
+        datasets, kwargs = _trajectory_auto_adjust(datasets, kwargs, require_common_dates=True)
+    else:
+        cutout_class = Cutout
+        datasets, kwargs = _auto_adjust(datasets, kwargs)
+
+    return cutout_class(
         datasets,
         options=options,
         axis=axis,

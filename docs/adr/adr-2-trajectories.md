@@ -174,6 +174,10 @@ This guarantees:
 
 Merging two trajectories datasets is supported only when their step configurations are identical (same start, end, and frequency). Merging datasets with partially overlapping or differently spaced steps is not supported initially and will be addressed later if the need arises.
 
+An exception is `cutout`, which supports partially overlapping or differently
+spaced temporal grids through `adjust="all"`. Base dates and forecast steps
+are aligned to a common regular temporal grid without interpolation.
+
 Merging a trajectories dataset with a non-trajectories dataset is **out of scope** for now and should raise a clear, descriptive error if attempted. If this proves easy to add during the implementation, these feature may be implemented, but use cases for mixed merging could also be addressed in a future ADR when concrete needs arise.
 
 ## 3. Building trajectories datasets
