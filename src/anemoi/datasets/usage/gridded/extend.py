@@ -179,6 +179,16 @@ class Extend(Forwards):
         return np.concatenate(result)
 
     @property
+    def start_date(self) -> np.datetime64:
+        """Get the first date of the extended dataset, which need not be the first date of the dataset it extends."""
+        return self.dates[0]
+
+    @property
+    def end_date(self) -> np.datetime64:
+        """Get the last date of the extended dataset, which need not be the last date of the dataset it extends."""
+        return self.dates[-1]
+
+    @property
     def shape(self) -> Shape:
         """Get the shape of the interpolated dataset."""
         return (self._len,) + self.forward.shape[1:]

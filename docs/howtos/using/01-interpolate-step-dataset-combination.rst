@@ -29,6 +29,16 @@ or in the config file:
 The ``adjust`` option is in case the end or start dates do not exactly
 match.
 
+**************************************
+ Repeat the data at higher frequency
+**************************************
+
+To bring ``dataset-24h`` to the 3h timestep without using data from
+later dates, replace ``interpolate_frequency`` with
+``extrapolate_frequency``. Each 3h date then returns the data of the
+latest ``dataset-24h`` date before it, unchanged. See
+:ref:`extrapolate_frequency` for the details.
+
 ***************************
  Sample to lower frequency
 ***************************
