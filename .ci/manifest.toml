@@ -49,6 +49,9 @@ python-version = "3.12"
 [[matrix.test.include]]
 python-version = "3.13"
 
+[[matrix.test.include]]
+python-version = "3.14"
+
 # zarr 2 compatibility: the `zarr2` extra pins zarr, numcodecs and xarray to
 # their last zarr 2 versions. A test kind only: its wheel is the test leg's, and
 # publishing it would clash with that leg's artifact name.
