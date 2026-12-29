@@ -8,6 +8,7 @@
 # nor does it submit to any jurisdiction.
 
 
+import datetime
 import logging
 from typing import Any
 
@@ -20,6 +21,16 @@ from anemoi.datasets.create.sources import source_registry
 LOG = logging.getLogger(__name__)
 
 
+def _with_valid_datetime(field: Any, date: Any) -> Any:
+    """Attach ``date`` as valid_datetime, including on dateless fields (EmptyTime)."""
+    try:
+        return new_field_with_valid_datetime(field, date)
+    except ValueError:
+        from earthkit.data.field.component.time import create_time
+
+        return field.set(time=create_time({"base_datetime": date, "step": datetime.timedelta(0)}))
+
+
 @source_registry.register("repeated_dates")
 class RepeatedDatesSource(Source):
     def __init__(self, context, source: Any, mode: str, **kwargs) -> None:
@@ -28,6 +39,7 @@ class RepeatedDatesSource(Source):
 
         source = self.context.create_source(source, "data_sources", str(id(self)))
 
+        self.mode = mode
         self.mapper = DateMapper.from_mode(mode, source, kwargs)
         self.source = source
 
@@ -49,6 +61,9 @@ class RepeatedDatesSource(Source):
             source_results = self.source(self.context, one_date_group)
             for field in source_results:
                 for date in many_dates_group:
-                    result.append(new_field_with_valid_datetime(field, date))
+                    f = _with_valid_datetime(field, date)
+                    if self.mode == "constant":
+                        f = f.set(**{"labels.anemoi_constant_in_time": True})
+                    result.append(f)
 
         return new_fieldlist_from_list(result)

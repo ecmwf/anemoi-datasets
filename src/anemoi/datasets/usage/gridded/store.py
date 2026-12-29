@@ -441,3 +441,32 @@ class ZarrWithMissingDatesFix(ZarrWithMissingDates):
 
     def __len__(self):
         return len(self._actual_dates)
+
+
+def open_gridded_zarr(group: zarr.Group, path: str = None, options: Options = None) -> Dataset:
+    """Open a gridded Zarr store and auto-join a nested ``static/`` subgroup if present."""
+    dynamic_ds = GriddedZarr(group, path, options=options).mutate()
+
+    try:
+        static_group = group["static"]
+    except KeyError:
+        return dynamic_ds
+
+    if not isinstance(static_group, zarr.Group):
+        return dynamic_ds
+
+    from anemoi.datasets.usage.gridded.select import Select
+    from anemoi.datasets.usage.gridded.static import StaticBroadcast, StaticJoin
+
+    static_path = f"{path}/static" if path is not None else "<zarr>/static"
+    static_raw = GriddedZarr(static_group, path=static_path, options=options)
+    static_ds = StaticBroadcast(static_raw, reference_ds=dynamic_ds)
+
+    joined = StaticJoin([dynamic_ds, static_ds], options=options or Options())
+
+    original_order = group.attrs.get("all_variables")
+    if original_order is not None and list(original_order) != list(joined.variables):
+        indices = joined._reorder_to_columns(list(original_order))
+        return Select(joined, indices, {"reorder": list(original_order)}).mutate()
+
+    return joined

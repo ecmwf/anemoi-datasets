@@ -503,7 +503,22 @@ class ZarrCopier:
             return
 
         if name == "data":
-            self.copy_data(source, target, _copy, verbosity)
+            if _copy is not None:
+                self.copy_data(source, target, _copy, verbosity)
+                return
+            source_data = source["data"]
+            LOG.info(f"Copying subgroup data {source_data.shape}")
+            if "data" in target:
+                del target["data"]
+            target.create_array(
+                "data",
+                data=source_data[...],
+                chunks=source_data.chunks,
+                fill_value=source_data.fill_value,
+                compressors=target_compressors(source_data, get_zarr_format(target)),
+                **self._nested_kwargs(target),
+            )
+            LOG.info("Copied subgroup data")
             return
 
         LOG.info(f"Copying {name} {source[name].shape}")
@@ -571,7 +586,7 @@ class ZarrCopier:
                 self.copy_group(
                     source[name],
                     group,
-                    _copy,
+                    None,
                     verbosity,
                 )
             else:

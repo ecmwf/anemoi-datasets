@@ -21,6 +21,8 @@ class Context(ABC):
         self.recipe = recipe
         self.results = {}
         self.cache = {}
+        self.referenced_paths: set[tuple[str, ...]] = set()
+        self.skip_paths: set[tuple[str, ...]] = set()
         self.use_grib_paramid = recipe.build.use_grib_paramid
 
     def trace(self, emoji, *message) -> None:
@@ -44,6 +46,7 @@ class Context(ABC):
         for key, value in list(config.items()):
             if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
                 path = tuple(value[2:-1].split("."))
+                self.referenced_paths.add(path)
                 if path in self.results:
                     config[key] = self.results[path]
                 else:

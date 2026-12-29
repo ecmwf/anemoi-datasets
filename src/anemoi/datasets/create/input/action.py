@@ -147,7 +147,9 @@ class Join(Action):
         return f"Join({self.actions})"
 
     def __call__(self, context, argument):
-        results = context.join(action(context, argument) for action in self.actions)
+        skip = getattr(context, "skip_paths", None)
+        actions = [action for action in self.actions if not skip or action.path not in skip]
+        results = context.join(action(context, argument) for action in actions)
         return context.register(results, self.path)
 
     def dump(self, dumper) -> None:

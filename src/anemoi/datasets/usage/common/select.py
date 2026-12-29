@@ -97,6 +97,12 @@ class SelectBase(Forwards):
         return {k: i for i, k in enumerate(self.variables)}
 
     @cached_property
+    def constant_fields(self) -> list[str]:
+        """Get the constant fields among the selected variables."""
+        variables = set(self.variables)
+        return [v for v in self.dataset.constant_fields if v in variables]
+
+    @cached_property
     def statistics(self) -> dict[str, NDArray[Any]]:
         """Get the statistics of the dataset."""
         return {k: v[self.indices] for k, v in self.dataset.statistics.items()}
