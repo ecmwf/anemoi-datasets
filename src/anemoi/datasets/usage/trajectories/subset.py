@@ -29,6 +29,7 @@ from anemoi.datasets.usage.gridded.indexing import (
     make_slice_or_index_from_list_or_tuple,
     update_tuple,
 )
+from anemoi.datasets.usage.gridded.subset import _default, _end, _start
 from anemoi.datasets.usage.trajectories.metadata import trajectory_metadata
 
 LOG = logging.getLogger(__name__)
@@ -80,6 +81,16 @@ class StepSubset(Forwards):
         return self.steps[-1].astype("timedelta64[s]").astype(datetime.timedelta)
 
     @property
+    def start_date(self) -> np.datetime64:
+        """Return the earliest valid time of the selected trajectories."""
+        return self.base_dates[0] + self.steps[0]
+
+    @property
+    def end_date(self) -> np.datetime64:
+        """Return the latest valid time of the selected trajectories."""
+        return self.base_dates[-1] + self.steps[-1]
+
+    @property
     def step_frequency(self) -> datetime.timedelta | None:
         """Return the step interval, or None if steps are not uniformly spaced."""
         steps = self.steps
@@ -115,9 +126,14 @@ class StepSubset(Forwards):
         return self.forward[n][..., self.step_indices, :]
 
     def statistics_tendencies(self, delta: datetime.timedelta | None = None) -> dict[str, NDArray[Any]]:
-        """Delegate to the underlying dataset, which resolves a default delta
-        from the step frequency for trajectories.
-        """
+        """Return tendencies using the selected step frequency by default."""
+        if delta is None:
+            delta = self.step_frequency
+            if delta is None:
+                raise ValueError(
+                    "Cannot use a default tendencies delta: the steps of this dataset "
+                    "are not uniformly spaced. Pass 'delta' explicitly."
+                )
         return self.forward.statistics_tendencies(delta)
 
     def forwards_subclass_metadata_specific(self) -> dict[str, Any]:
@@ -220,6 +236,33 @@ class SingleStepView(Forwards):
         return Node(self, [self.forward.tree()])
 
 
+def _combine_reasons(
+    reason1: dict[str, Any],
+    reason2: dict[str, Any],
+    dataset: Dataset,
+) -> dict[str, Any]:
+    """Combine selection reasons following gridded Subset semantics."""
+    reason = reason1.copy()
+
+    for k, v in reason2.items():
+        if k not in reason:
+            reason[k] = v
+        elif k == "base_start":
+            reason[k] = _start(reason[k], v, dataset.base_dates)
+        elif k == "base_end":
+            reason[k] = _end(reason[k], v, dataset.base_dates)
+        elif k == "start":
+            dates = dataset.base_dates + dataset.steps[0]
+            reason[k] = _start(reason[k], v, dates)
+        elif k == "end":
+            dates = dataset.base_dates + dataset.steps[-1]
+            reason[k] = _end(reason[k], v, dates)
+        else:
+            reason[k] = _default(reason[k], v, dataset.base_dates)
+
+    return reason
+
+
 class Subset(Forwards):
     """Select a subset of base dates from a trajectories dataset.
 
@@ -238,8 +281,12 @@ class Subset(Forwards):
     """
 
     def __init__(self, dataset: Union[Dataset, "Subset"], indices: Sequence[int], reason: dict[str, Any]) -> None:
+        reason = {k: v for k, v in reason.items() if v is not None}
+        self._explicit_base_frequency = reason.get("base_frequency")
+
         while isinstance(dataset, Subset):
             indices = [dataset.indices[i] for i in indices]
+            reason = _combine_reasons(reason, dataset.reason, dataset)
             dataset = dataset.dataset
 
         self.dataset: Dataset = dataset
@@ -249,7 +296,9 @@ class Subset(Forwards):
         super().__init__(dataset)
 
     def clone(self, dataset: Dataset) -> Dataset:
-        return self.__class__(dataset, self.indices, self.reason).mutate()
+        result = self.__class__(dataset, self.indices, self.reason)
+        result._explicit_base_frequency = self._explicit_base_frequency
+        return result.mutate()
 
     def mutate(self) -> Dataset:
         return self.forward.swap_with_parent(parent=self)
@@ -306,6 +355,9 @@ class Subset(Forwards):
     @cached_property
     def base_frequency(self) -> datetime.timedelta:
         dates = self.base_dates
+
+        if len(dates) < 2 and self._explicit_base_frequency is not None:
+            return frequency_to_timedelta(self._explicit_base_frequency)
         if len(dates) < 2:
             raise ValueError(f"Cannot determine base_frequency with fewer than two base dates ({dates}).")
         return frequency_to_timedelta(dates[1].astype(object) - dates[0].astype(object))

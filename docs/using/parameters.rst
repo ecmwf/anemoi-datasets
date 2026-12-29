@@ -98,11 +98,11 @@ as follows:
 
       -  ⚠️
 
-      -  🧪
+      -  ✅
 
-      -  Concatenate two or more datasets along the time dimension. That
-         may work, but the behaviour of the windowing at the seam is not
-         well defined. So it should be skipped for now.
+      -  Concatenate two or more datasets along the time dimension
+         (the base-date axis for trajectories). For tabular datasets,
+         the behaviour of windowing at the seam is not well defined.
 
    -  -  complement
       -  ✅
