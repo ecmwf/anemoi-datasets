@@ -124,6 +124,21 @@ def _open(group: zarr.Group, path: str) -> ZarrStore:
     return ZarrStore.from_group(group, path=path)
 
 
+def without_tendencies(group: zarr.Group) -> zarr.Group:
+    """Remove every tendency statistic, as for a static dataset built without them."""
+    for name in [name for name in group.array_keys() if name.startswith("statistics_tendencies_")]:
+        del group[name]
+    return group
+
+
+def with_tendencies(group: zarr.Group, delta: str, value: float) -> zarr.Group:
+    """Add tendency statistics for ``delta`` that are ``value`` for every variable and statistic."""
+    n_vars = group["data"].shape[1]
+    for k in ("mean", "stdev", "maximum", "minimum"):
+        group.create_array(f"statistics_tendencies_{delta}_{k}", data=np.full(n_vars, value), compressors=None)
+    return group
+
+
 def _add_statistics(group: zarr.Group, step_frequency_h: int = 6) -> zarr.Group:
     """Add per-variable statistics arrays (missing from the shared helper)."""
     data = group["data"][:]
@@ -241,15 +256,60 @@ def test_statistics_are_joined(traj, gridded):
 
 
 def test_statistics_tendencies_forwarded(traj, gridded):
-    """Tendencies do not raise; the gridded variables carry the gridded dataset's own values."""
+    """At the step frequency, the gridded variables carry the gridded dataset's tendencies over that frequency."""
     ds = open_dataset(traj, gridded)
     n_traj_vars = len(traj.variables)
+    six_hours = datetime.timedelta(hours=6)
 
-    tendencies = ds.statistics_tendencies()  # must not raise
+    tendencies = ds.statistics_tendencies()
     for key in ("mean", "stdev", "maximum", "minimum"):
-        # Trajectory part uses the step-frequency delta; gridded part is forwarded verbatim.
         assert np.array_equal(tendencies[key][:n_traj_vars], traj.statistics_tendencies()[key])
-        assert np.array_equal(tendencies[key][n_traj_vars:], gridded.statistics_tendencies()[key])
+        assert np.array_equal(tendencies[key][n_traj_vars:], gridded.statistics_tendencies(six_hours)[key])
+
+
+def test_broadcast_tendencies_follow_the_delta():
+    """Two steps ``delta`` apart hold gridded fields ``delta`` apart, so the gridded tendencies over ``delta`` apply."""
+    group = make_trajectories_zarr(n_dates=4, n_steps=5, n_vars=3, n_cells=N_CELLS, analytic=True)
+    traj = _open(with_tendencies(_add_statistics(group), "12h", 1.0), "traj.zarr")
+    gridded = _open(with_tendencies(make_gridded_zarr(n_dates=9, n_vars=2), "12h", 2.0), "grid.zarr")
+    ds = open_dataset(traj, gridded)
+
+    six_hours = ds.statistics_tendencies(datetime.timedelta(hours=6))
+    twelve_hours = ds.statistics_tendencies(datetime.timedelta(hours=12))
+    for key in ("mean", "stdev", "maximum", "minimum"):
+        assert np.array_equal(six_hours[key][3:], gridded.statistics_tendencies(datetime.timedelta(hours=6))[key])
+        assert np.array_equal(twelve_hours[key], [1.0, 1.0, 1.0, 2.0, 2.0])
+
+
+def test_gridded_without_tendencies_gives_nan(traj):
+    """A static gridded dataset without tendency statistics gives NaN; the trajectory keeps its own values."""
+    static = _open(without_tendencies(make_gridded_zarr(n_dates=9, n_vars=2)), "static.zarr")
+
+    tendencies = open_dataset(traj, static).statistics_tendencies()
+    selected = open_dataset(traj, static, select=["b", "g1"]).statistics_tendencies()
+    for key in ("mean", "stdev", "maximum", "minimum"):
+        assert np.array_equal(tendencies[key][:3], traj.statistics_tendencies()[key])
+        assert np.isnan(tendencies[key][3:]).all()
+        assert selected[key][0] == traj.statistics_tendencies()[key][1]
+        assert np.isnan(selected[key][1])
+
+
+def test_gridded_without_the_delta_gives_nan():
+    """A gridded dataset with tendency statistics for other deltas only gives NaN at the requested delta."""
+    group = make_trajectories_zarr(n_dates=4, n_steps=5, n_vars=3, n_cells=N_CELLS, analytic=True)
+    traj = _open(with_tendencies(_add_statistics(group), "12h", 1.0), "traj.zarr")
+    gridded = _open(make_gridded_zarr(n_dates=9, n_vars=2), "grid.zarr")
+
+    tendencies = open_dataset(traj, gridded).statistics_tendencies(datetime.timedelta(hours=12))
+    for key in ("mean", "stdev", "maximum", "minimum"):
+        assert np.array_equal(tendencies[key][:3], [1.0, 1.0, 1.0])
+        assert np.isnan(tendencies[key][3:]).all()
+
+
+def test_no_dataset_with_the_delta_raises(traj, gridded):
+    """Without tendency statistics for ``delta`` in any of the joined datasets, the lookup fails."""
+    with pytest.raises(KeyError, match="None of the joined datasets"):
+        open_dataset(traj, gridded).statistics_tendencies(datetime.timedelta(hours=24))
 
 
 def test_select_after_join(traj, gridded):
