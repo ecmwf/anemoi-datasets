@@ -62,8 +62,11 @@ Rules enforced by the recipe validator:
 ``base_dates`` accepts the same ``start`` / ``end`` / ``frequency`` /
 ``missing`` keys as the regular ``dates`` block. ``steps`` accepts
 ``start``, ``end`` and ``frequency`` as time-delta specifications
-(``6`` meaning 6 hours, or ``"6h"``, ``"1d"``, …). The set of samples
-materialised on disk is the Cartesian product of basetimes and steps.
+(``6`` meaning 6 hours, or ``"6h"``, ``"1d"``, ``"10m"``, …). Steps must
+be whole minutes, so sub-hourly trajectories such as ``{start: 0h, end:
+7h, frequency: 10m}`` can be built from a source that returns fields at
+those steps. The set of samples materialised on disk is the Cartesian
+product of basetimes and steps.
 
 See :ref:`building-trajectories-cli` for a step-by-step guide to building
 a trajectory dataset with the command line tool.
@@ -208,6 +211,9 @@ axis:
 -  ``base_start``, ``base_end`` — filter the base-date axis without the
    valid-time envelope logic.
 
+Step values are a number of hours (``6``), a string with a unit
+(``"6h"``, ``"10m"``, ``"1d"``) or a ``datetime.timedelta``.
+
 .. code:: python
 
    # One forecast step — looks like a gridded dataset
@@ -216,6 +222,10 @@ axis:
    # A range of steps
    ds_short = open_dataset("traj.zarr", step_start=6, step_end=18,
                            step_frequency="6h")
+
+   # Sub-hourly steps: the first hour, every 30 minutes
+   ds_first_hour = open_dataset("traj.zarr", step_end="1h",
+                                step_frequency="30m")
 
    # Filter by base date
    ds_202101 = open_dataset("traj.zarr",
